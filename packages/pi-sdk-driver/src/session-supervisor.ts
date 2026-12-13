@@ -1774,13 +1774,19 @@ export class SessionSupervisor {
       throw error;
     }
     const session = runtime.session;
+    const persistedTitle = session.sessionName?.trim();
+    const catalogTitle = sessionEntry.title?.trim();
+    const resolvedTitle =
+      persistedTitle && (!catalogTitle || catalogTitle.toLowerCase() === "new thread")
+        ? persistedTitle
+        : catalogTitle || persistedTitle || deriveWorkspaceTitle(workspace);
 
     const record =
-      existing ?? this.createRecord(workspaceToRef(workspace), runtime, sessionEntry.title);
+      existing ?? this.createRecord(workspaceToRef(workspace), runtime, resolvedTitle);
     record.runtime = runtime;
     record.session = session;
     record.sessionFile = sessionFile;
-    record.title = sessionEntry.title;
+    record.title = resolvedTitle;
     record.status = sessionEntry.status;
     record.updatedAt = sessionEntry.updatedAt;
     record.archivedAt = sessionEntry.archivedAt;
@@ -1793,6 +1799,9 @@ export class SessionSupervisor {
     this.records.set(key, record);
     this.syncLeaseHeartbeat();
     await this.bindSessionRuntimeOrDispose(record);
+    if (resolvedTitle !== sessionEntry.title) {
+      await this.persistSnapshot(record);
+    }
     this.reportLoadDiagnostics(record, runtime);
     return record;
   }
@@ -2893,6 +2902,15 @@ export class SessionSupervisor {
           );
           return item ? this.customMessageItemEvents(record, item) : [];
         }
+        // Sync session renames (e.g. pi.setSessionName from extensions or /name) live to the sidebar.
+        if (event.entry.type === "session_info") {
+          const nextTitle = event.entry.name?.trim();
+          if (nextTitle && nextTitle !== record.title) {
+            record.title = nextTitle;
+            return [sessionUpdatedEvent(record)];
+          }
+          return [];
+        }
         // Cache-warming refreshes land as usage entries. pi announces them
         // before rescheduling the next refresh, so read once it has.
         if (event.entry.type !== "usage") return [];
@@ -2937,6 +2955,10 @@ export class SessionSupervisor {
         }
         if (record.session) {
           record.sessionCommands = this.collectSessionCommands(record.session);
+          const sessionName = record.session.sessionName?.trim();
+          if (sessionName && sessionName !== record.title) {
+            record.title = sessionName;
+          }
         }
         // Cache warming is armed or stopped once the run settles.
         this.refreshUsage(record);
