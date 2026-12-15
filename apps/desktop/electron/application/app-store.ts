@@ -2024,7 +2024,8 @@ export class DesktopAppStore {
   ): Promise<void> {
     this.runtimeByWorkspace.set(updatedWorkspaceId, updatedSnapshot);
     const workspacesToRefresh = this.state.workspaces.filter(
-      (workspace) => workspace.id !== updatedWorkspaceId,
+      (workspace) =>
+        workspace.id !== updatedWorkspaceId && this.runtimeByWorkspace.has(workspace.id),
     );
     const snapshots = await Promise.allSettled(
       workspacesToRefresh.map(async (workspace) => {
@@ -2051,8 +2052,11 @@ export class DesktopAppStore {
   }
 
   private async refreshSessionCommandsForAllWorkspaces(): Promise<void> {
+    const loadedWorkspaces = this.state.workspaces.filter((workspace) =>
+      this.runtimeByWorkspace.has(workspace.id),
+    );
     const results = await Promise.allSettled(
-      this.state.workspaces.map((workspace) =>
+      loadedWorkspaces.map((workspace) =>
         this.refreshSessionCommandsForWorkspace(workspace.id),
       ),
     );
@@ -2060,7 +2064,7 @@ export class DesktopAppStore {
       if (result.status === "fulfilled") {
         return;
       }
-      const workspace = this.state.workspaces[index];
+      const workspace = loadedWorkspaces[index];
       console.warn(
         `[pi-gui] Failed to refresh session commands for ${workspace?.path ?? "unknown workspace"} after custom provider update: ${
           result.reason instanceof Error ? result.reason.message : String(result.reason)
@@ -2474,28 +2478,13 @@ export class DesktopAppStore {
         if (!liveWorkspaceIds.has(workspaceId)) this.extensionFlagsByWorkspace.delete(workspaceId);
       }
 
-      if (selectedWorkspaceId && !this.runtimeByWorkspace.has(selectedWorkspaceId)) {
-        await this.ensureRuntimeLoaded(selectedWorkspaceId, workspacesSnapshot.workspaces);
+      const primaryWorkspaceToLoad =
+        selectedWorkspaceId || workspacesSnapshot.workspaces[0]?.workspaceId;
+      if (primaryWorkspaceToLoad && !this.runtimeByWorkspace.has(primaryWorkspaceToLoad)) {
+        await this.ensureRuntimeLoaded(primaryWorkspaceToLoad, workspacesSnapshot.workspaces);
       }
-      const secondaryWorkspacesToLoad = workspacesSnapshot.workspaces
-        .filter((workspace) => workspace.workspaceId !== selectedWorkspaceId)
-        .filter((workspace) => !this.runtimeByWorkspace.has(workspace.workspaceId));
-      const secondaryRuntimeLoads = await Promise.allSettled(
-        secondaryWorkspacesToLoad.map((workspace) =>
-          this.ensureRuntimeLoaded(workspace.workspaceId, workspacesSnapshot.workspaces),
-        ),
-      );
-      secondaryRuntimeLoads.forEach((result, index) => {
-        if (result.status === "fulfilled") {
-          return;
-        }
-        const failedWorkspace = secondaryWorkspacesToLoad[index];
-        console.warn(
-          `[pi-gui] Failed to preload runtime for ${failedWorkspace?.path ?? "unknown workspace"}: ${
-            result.reason instanceof Error ? result.reason.message : String(result.reason)
-          }`,
-        );
-      });
+      // Secondary workspaces load their runtime lazily on first selection/session open
+      // so having dozens of workspaces does not trigger N x global-extension jiti loads on startup.
       for (const runtime of this.runtimeByWorkspace.values()) {
         pruneCompatibilityForRuntimeSnapshot(
           this.extensionCommandCompatibilityByWorkspace,
