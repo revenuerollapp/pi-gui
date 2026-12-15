@@ -1,5 +1,9 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access, realpath, stat, unlink } from "node:fs/promises";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
   ModelRegistry,
   ModelRuntime,
@@ -120,7 +124,11 @@ import {
 import { forcePersistPiSession } from "./compat/pi-session-persistence.js";
 import { createTurnCaptureExtension } from "./turn-capture.js";
 import { createTranscriptIdentityExtension } from "./transcript-identity.js";
-import { createPlanLimitsExtension, readSessionUsage } from "./session-usage.js";
+import {
+  createPlanLimitsExtension,
+  parseAgyUsageJsonToPlanLimits,
+  readSessionUsage,
+} from "./session-usage.js";
 import {
   createDesktopExtensionBridge,
   type PiDesktopExtensionObserver,
@@ -339,6 +347,8 @@ export class SessionSupervisor {
   private readonly records = new Map<string, ManagedSessionRecord>();
   /** Latest plan limits a provider reported, shared by every session on that provider. */
   private readonly planLimitsByProvider = new Map<string, SessionPlanLimits>();
+  private agyUsageRawCache: { readonly raw: string; readonly fetchedAtMs: number } | undefined;
+  private agyUsageRefreshInFlight: Promise<void> | undefined;
   private readonly ensureRecordInFlight = new Map<string, Promise<ManagedSessionRecord>>();
   /** Preserve invocation order so stale touches cannot undo a later rename or removal. */
   private readonly workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
@@ -395,6 +405,9 @@ export class SessionSupervisor {
             hidden: true,
             factory: createPlanLimitsExtension({
               onPlanLimits: (limits) => this.planLimitsByProvider.set(limits.provider, limits),
+              onClearPlanLimits: (provider) => {
+                this.planLimitsByProvider.delete(provider);
+              },
             }),
           },
           {
@@ -1781,8 +1794,7 @@ export class SessionSupervisor {
         ? persistedTitle
         : catalogTitle || persistedTitle || deriveWorkspaceTitle(workspace);
 
-    const record =
-      existing ?? this.createRecord(workspaceToRef(workspace), runtime, resolvedTitle);
+    const record = existing ?? this.createRecord(workspaceToRef(workspace), runtime, resolvedTitle);
     record.runtime = runtime;
     record.session = session;
     record.sessionFile = sessionFile;
@@ -2998,13 +3010,71 @@ export class SessionSupervisor {
     }
     try {
       const provider = session.model?.provider;
-      record.usage = readSessionUsage(
-        session,
-        provider ? this.planLimitsByProvider.get(provider) : undefined,
-      );
+      const modelId = session.model?.id;
+      let limits = provider ? this.planLimitsByProvider.get(provider) : undefined;
+      if (provider === "antigravity") {
+        const agyLimits = this.antigravityPlanLimitsFor(modelId);
+        if (agyLimits) {
+          limits = agyLimits;
+        }
+        this.scheduleAntigravityUsageRefresh(record);
+      }
+      record.usage = readSessionUsage(session, limits);
     } catch (error) {
       console.warn("[pi-sdk-driver] reading session usage failed", error);
     }
+  }
+
+  private antigravityPlanLimitsFor(modelId: string | undefined): SessionPlanLimits | undefined {
+    const cache = this.agyUsageRawCache;
+    if (!cache) return undefined;
+    const limits = parseAgyUsageJsonToPlanLimits(cache.raw, modelId);
+    if (limits.length === 0) return undefined;
+    return {
+      provider: "antigravity",
+      limits,
+      reportedAt: new Date(cache.fetchedAtMs).toISOString(),
+    };
+  }
+
+  private scheduleAntigravityUsageRefresh(record: ManagedSessionRecord): void {
+    if (process.env.PI_APP_REAL_AUTH === "0" || process.env.NODE_ENV === "test") return;
+    const now = Date.now();
+    if (this.agyUsageRawCache && now - this.agyUsageRawCache.fetchedAtMs < 60_000) return;
+    if (this.agyUsageRefreshInFlight) return;
+
+    const candidates = [
+      process.env.AGY_BIN,
+      join(homedir(), ".local", "bin", "agy"),
+      "/opt/homebrew/bin/agy",
+      "/usr/local/bin/agy",
+      "agy",
+    ].filter((bin): bin is string => Boolean(bin));
+    const agyBin = candidates.find((bin) => bin === "agy" || existsSync(bin)) ?? "agy";
+    const execFileAsync = promisify(execFile);
+
+    this.agyUsageRefreshInFlight = execFileAsync(agyBin, ["usage", "--json"], {
+      timeout: 8000,
+      maxBuffer: 256 * 1024,
+    })
+      .then(({ stdout }) => {
+        if (stdout && parseAgyUsageJsonToPlanLimits(stdout).length > 0) {
+          this.agyUsageRawCache = { raw: stdout, fetchedAtMs: Date.now() };
+          if (!record.closed && record.session?.model?.provider === "antigravity") {
+            const limits = this.antigravityPlanLimitsFor(record.session.model.id);
+            record.usage = readSessionUsage(record.session, limits);
+            this.queueDriverEvents(record, [sessionUpdatedEvent(record)], {
+              persistSnapshot: false,
+            });
+          }
+        }
+      })
+      .catch(() => {
+        // Best-effort: agy CLI may not be installed or signed in.
+      })
+      .finally(() => {
+        this.agyUsageRefreshInFlight = undefined;
+      });
   }
 
   /**

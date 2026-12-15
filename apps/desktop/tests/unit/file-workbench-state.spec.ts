@@ -6,7 +6,9 @@ import {
   breadcrumbSegments,
   closeFile,
   fileNameFromPath,
+  isHtmlArtifactPath,
   isMarkdownPath,
+  isSvgPath,
   openFile,
   openFileAtLine,
   pruneFiles,
@@ -104,6 +106,12 @@ test("pruneFiles keeps a readable unlisted path until the file list includes it"
 test("path helpers", () => {
   expect(isMarkdownPath("notes.md")).toBe(true);
   expect(isMarkdownPath("src/app.ts")).toBe(false);
+  expect(isHtmlArtifactPath("dashboard.html")).toBe(true);
+  expect(isHtmlArtifactPath("preview.htm")).toBe(true);
+  expect(isHtmlArtifactPath("chart.svg")).toBe(true);
+  expect(isHtmlArtifactPath("src/app.ts")).toBe(false);
+  expect(isSvgPath("chart.svg")).toBe(true);
+  expect(isSvgPath("dashboard.html")).toBe(false);
   expect(fileNameFromPath("src/lib/util.ts")).toBe("util.ts");
   expect(breadcrumbSegments("src/lib/util.ts")).toEqual(["src", "lib", "util.ts"]);
   expect(ancestorDirectoryPaths("src/lib/util.ts")).toEqual(["src", "src/lib"]);

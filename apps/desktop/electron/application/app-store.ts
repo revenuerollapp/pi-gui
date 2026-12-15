@@ -40,6 +40,7 @@ import type {
 } from "@pi-gui/session-driver/runtime-types";
 import {
   type AppView,
+  type ChildThreadLink,
   childThreadLinksOf,
   type ComposerAttachment,
   type ComposerDraftSyncSource,
@@ -93,6 +94,10 @@ import {
   writePersistedUiState,
 } from "../persistence/app-store-persistence";
 import { AttachmentStore } from "../persistence/attachment-store";
+import {
+  ExternalSubsessionLinkScanner,
+  mergeChildThreadLinks,
+} from "../orchestration/subsession-links";
 import {
   type PendingRuntimeCommandExecution,
   getLearnedCommandCompatibility,
@@ -252,6 +257,8 @@ export class DesktopAppStore {
   /** Cached session schema info (version-skew flag) projected onto the transcript payload. */
   private readonly sessionSchemaInfoCache = new Map<string, SessionSchemaInfo>();
   private readonly sessionSchemaInfoInFlight = new Set<string>();
+  private readonly externalSubsessionScanner = new ExternalSubsessionLinkScanner();
+  private externalSubsessionLinks: readonly ChildThreadLink[] = [];
   private readonly driver: PiSdkDriver;
   private readonly catalogStore: JsonCatalogStore;
   private readonly worktreeManager: GitWorktreeManager;
@@ -642,7 +649,11 @@ export class DesktopAppStore {
   ): Pick<DesktopAppState, "orchestrationChildren" | "childThreadLinks"> {
     return {
       orchestrationChildren: children,
-      childThreadLinks: childThreadLinksOf(children, this.state.childThreadLinks),
+      childThreadLinks: mergeChildThreadLinks(
+        childThreadLinksOf(children),
+        this.externalSubsessionLinks,
+        this.state.childThreadLinks,
+      ),
     };
   }
 
@@ -2056,9 +2067,7 @@ export class DesktopAppStore {
       this.runtimeByWorkspace.has(workspace.id),
     );
     const results = await Promise.allSettled(
-      loadedWorkspaces.map((workspace) =>
-        this.refreshSessionCommandsForWorkspace(workspace.id),
-      ),
+      loadedWorkspaces.map((workspace) => this.refreshSessionCommandsForWorkspace(workspace.id)),
     );
     results.forEach((result, index) => {
       if (result.status === "fulfilled") {
@@ -2551,10 +2560,19 @@ export class DesktopAppStore {
         selection.sessionId,
         draftOptions,
       );
+      this.externalSubsessionLinks = await this.externalSubsessionScanner.discover(
+        sessionsSnapshot.sessions,
+      );
+      const mergedChildThreadLinks = mergeChildThreadLinks(
+        childThreadLinksOf(this.state.orchestrationChildren),
+        this.externalSubsessionLinks,
+        this.state.childThreadLinks,
+      );
       this.state = {
         ...this.state,
         workspaces,
         worktreesByWorkspace,
+        childThreadLinks: mergedChildThreadLinks,
         selectedWorkspaceId: selection.workspaceId,
         selectedSessionId: selection.sessionId,
         activeView,

@@ -44,9 +44,11 @@ export function readSessionUsage(
       cacheWrite: stats.tokens.cacheWrite,
       cost: stats.cost,
     },
-    // Kimi Coding is subscription-backed despite API-key auth; pi's footer special-cases it too.
+    // Kimi Coding and Antigravity are subscription-backed despite non-built-in OAuth auth.
     subscription:
-      model.provider === "kimi-coding" || session.modelRuntime.isUsingSubscription(model.provider),
+      model.provider === "kimi-coding" ||
+      model.provider === "antigravity" ||
+      session.modelRuntime.isUsingSubscription(model.provider),
     ...(planLimits && planLimits.provider === model.provider ? { planLimits } : {}),
   };
 }
@@ -138,20 +140,155 @@ function latestCacheTouchMs(
 /**
  * Captures plan-limit headers from provider responses. pi fires
  * `after_provider_response` only on HTTP transports; Codex over WebSocket
- * (pi's default) never reports them.
+ * (pi's default) never reports them. Also tracks Google AI Ultra 429 monthly
+ * third-party allowance exhaustion and clears it on a subsequent 2xx response.
  */
 export function createPlanLimitsExtension(options: {
   readonly onPlanLimits: (limits: SessionPlanLimits) => void;
+  readonly onClearPlanLimits?: (provider: string) => void;
 }): ExtensionFactory {
   return (pi) => {
     pi.on("after_provider_response", (event, context) => {
       const provider = context.model?.provider;
-      if (!provider || event.status < 200 || event.status >= 300) return;
+      if (!provider) return;
+      if (event.status === 429 && provider === "google-ai-ultra") {
+        options.onPlanLimits({
+          provider,
+          limits: parseGoogleAiUltraRateLimitStatus(event.status, event.headers),
+          reportedAt: new Date().toISOString(),
+        });
+        return;
+      }
+      if (event.status < 200 || event.status >= 300) return;
       const limits = parsePlanLimitHeaders(event.headers);
-      if (limits.length === 0) return;
-      options.onPlanLimits({ provider, limits, reportedAt: new Date().toISOString() });
+      if (limits.length > 0) {
+        options.onPlanLimits({ provider, limits, reportedAt: new Date().toISOString() });
+      } else if (provider === "google-ai-ultra") {
+        options.onClearPlanLimits?.(provider);
+      }
     });
   };
+}
+
+const MONTHLY_WINDOW_MINUTES = 30 * 24 * 60;
+
+export function parseGoogleAiUltraRateLimitStatus(
+  status: number,
+  rawHeaders: Readonly<Record<string, string>> = {},
+  nowMs = Date.now(),
+): SessionPlanLimit[] {
+  if (status !== 429) return [];
+  let resetsAt: string | undefined;
+  for (const [name, value] of Object.entries(rawHeaders)) {
+    if (name.toLowerCase() !== "retry-after" || !value.trim()) continue;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      resetsAt = new Date(nowMs + seconds * 1000).toISOString();
+    } else {
+      const parsed = Date.parse(value);
+      if (Number.isFinite(parsed)) resetsAt = new Date(parsed).toISOString();
+    }
+  }
+  return [
+    {
+      windowMinutes: MONTHLY_WINDOW_MINUTES,
+      usedPercent: 100,
+      ...(resetsAt ? { resetsAt } : {}),
+    },
+  ];
+}
+
+interface AgyUsageBucketPayload {
+  readonly window?: unknown;
+  readonly name?: unknown;
+  readonly remaining_fraction?: unknown;
+  readonly remainingFraction?: unknown;
+  readonly remaining?: unknown;
+  readonly reset_time?: unknown;
+  readonly resetTime?: unknown;
+}
+
+interface AgyUsageGroupPayload {
+  readonly name?: unknown;
+  readonly buckets?: unknown;
+}
+
+/**
+ * Parses `agy usage --json` output into `SessionPlanLimit[]` for the matching
+ * Antigravity model family (`Claude and GPT models` vs `Gemini Models`).
+ */
+export function parseAgyUsageJsonToPlanLimits(
+  rawJson: string,
+  modelId?: string,
+): SessionPlanLimit[] {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  if (!payload || typeof payload !== "object") return [];
+  const top = payload as Record<string, unknown>;
+  const inner =
+    top.event !== undefined && top.result && typeof top.result === "object"
+      ? (top.result as Record<string, unknown>)
+      : top;
+  const command =
+    inner.command && typeof inner.command === "object"
+      ? (inner.command as Record<string, unknown>)
+      : undefined;
+  const data =
+    command?.data && typeof command.data === "object"
+      ? (command.data as Record<string, unknown>)
+      : inner.data && typeof inner.data === "object"
+        ? (inner.data as Record<string, unknown>)
+        : undefined;
+  const rawGroups = Array.isArray(data?.groups) ? (data.groups as AgyUsageGroupPayload[]) : [];
+  if (rawGroups.length === 0) return [];
+
+  const wantsThirdParty = Boolean(modelId && /claude|gpt|opus|sonnet|haiku/i.test(modelId));
+  const selectedGroup =
+    rawGroups.find(
+      (group) =>
+        typeof group?.name === "string" &&
+        (wantsThirdParty ? /claude|gpt/i.test(group.name) : /gemini/i.test(group.name)),
+    ) ?? rawGroups[0];
+
+  const buckets = Array.isArray(selectedGroup?.buckets)
+    ? (selectedGroup.buckets as AgyUsageBucketPayload[])
+    : [];
+
+  const limits: SessionPlanLimit[] = [];
+  for (const bucket of buckets) {
+    if (!bucket || typeof bucket !== "object") continue;
+    const rawFrac = bucket.remaining_fraction ?? bucket.remainingFraction ?? bucket.remaining;
+    const frac = typeof rawFrac === "number" ? rawFrac : Number(rawFrac);
+    if (!Number.isFinite(frac)) continue;
+    const clamped = Math.max(0, Math.min(1, frac));
+    const winRaw = typeof bucket.window === "string" ? bucket.window.toLowerCase() : "";
+    const nameRaw = typeof bucket.name === "string" ? bucket.name.toLowerCase() : "";
+    const windowMinutes =
+      winRaw === "5h" || nameRaw.includes("five hour") || nameRaw.includes("5h")
+        ? 5 * 60
+        : winRaw === "weekly" || nameRaw.includes("weekly")
+          ? 7 * 24 * 60
+          : undefined;
+    if (windowMinutes === undefined) continue;
+    const resetsAt =
+      typeof bucket.reset_time === "string" && bucket.reset_time.trim()
+        ? bucket.reset_time.trim()
+        : typeof bucket.resetTime === "string" && bucket.resetTime.trim()
+          ? bucket.resetTime.trim()
+          : undefined;
+    const usedPercent = Math.max(0, Math.min(100, Math.round((1 - clamped) * 1000) / 10));
+    limits.push({
+      windowMinutes,
+      usedPercent,
+      ...(resetsAt ? { resetsAt } : {}),
+    });
+  }
+
+  return limits.sort((a, b) => a.windowMinutes - b.windowMinutes);
 }
 
 export function parsePlanLimitHeaders(

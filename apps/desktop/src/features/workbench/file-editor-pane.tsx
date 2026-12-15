@@ -9,7 +9,9 @@ import { MAX_HIGHLIGHTED_LINES, extensionToLanguage } from "../../ui/syntax-high
 import {
   breadcrumbSegments,
   fileNameFromPath,
+  isHtmlArtifactPath,
   isMarkdownPath,
+  isSvgPath,
   type FileLineMark,
   type FileWorkbenchTabs,
 } from "./file-workbench-state";
@@ -66,6 +68,8 @@ export function FileEditorPane({
     setSourceMode(lineMark !== null);
   }
   const markdown = activePath ? isMarkdownPath(activePath) : false;
+  const htmlArtifact = activePath ? isHtmlArtifactPath(activePath) : false;
+  const previewable = markdown || htmlArtifact;
   const worktreeLabel =
     workspace.kind === "worktree"
       ? (worktree?.name ?? workspace.branchName ?? workspace.name)
@@ -104,7 +108,7 @@ export function FileEditorPane({
     };
   }, [activePath, api, workspace.id]);
 
-  const showSource = !markdown || sourceMode;
+  const showSource = !previewable || sourceMode;
 
   return (
     <section className="file-editor" data-testid="file-editor" aria-label="Open file">
@@ -146,7 +150,7 @@ export function FileEditorPane({
         </div>
         {activePath ? (
           <div className="file-editor__actions">
-            {markdown ? (
+            {previewable ? (
               <button
                 aria-pressed={showSource}
                 className={
@@ -209,6 +213,7 @@ export function FileEditorPane({
       <div className="file-editor__body">
         {renderEditorBody({
           activePath,
+          htmlArtifact,
           lineMark: showSource ? lineMark : null,
           markdown,
           preview,
@@ -223,6 +228,7 @@ export function FileEditorPane({
 
 function renderEditorBody({
   activePath,
+  htmlArtifact,
   lineMark,
   markdown,
   preview,
@@ -231,6 +237,7 @@ function renderEditorBody({
   viewerLoading,
 }: {
   readonly activePath: string | null;
+  readonly htmlArtifact: boolean;
   readonly lineMark: FileLineMark | null;
   readonly markdown: boolean;
   readonly preview: WorkspaceFilePreview | null;
@@ -257,6 +264,8 @@ function renderEditorBody({
     <>
       {markdown && !showSource ? (
         <FileMarkdown text={preview.content} />
+      ) : htmlArtifact && !showSource ? (
+        <FileHtmlArtifact content={preview.content} path={activePath} />
       ) : (
         <SourceView content={preview.content} lineMark={lineMark} path={activePath} />
       )}
@@ -266,6 +275,26 @@ function renderEditorBody({
         </div>
       ) : null}
     </>
+  );
+}
+
+function FileHtmlArtifact({ content, path }: { readonly content: string; readonly path: string }) {
+  const srcDoc = useMemo(() => {
+    if (!isSvgPath(path)) {
+      return content;
+    }
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#faf9f6}svg{max-width:100%;height:auto}</style></head><body>${content}</body></html>`;
+  }, [content, path]);
+
+  return (
+    <iframe
+      className="file-editor__artifact-frame"
+      data-testid="file-workbench-artifact-preview"
+      referrerPolicy="no-referrer"
+      sandbox="allow-scripts"
+      srcDoc={srcDoc}
+      title={fileNameFromPath(path)}
+    />
   );
 }
 

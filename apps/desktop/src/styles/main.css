@@ -320,7 +320,18 @@
 .file-editor__body {
   min-height: 0;
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
+}
+
+.file-editor__artifact-frame {
+  display: block;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 480px;
+  border: 0;
+  background: #ffffff;
 }
 
 .file-editor__source,

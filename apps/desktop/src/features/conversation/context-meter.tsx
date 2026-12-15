@@ -179,6 +179,7 @@ function cacheHitPercent(turn: NonNullable<SessionUsageSnapshot["lastTurn"]>): n
 }
 
 function windowLabel(limit: SessionPlanLimit): string {
+  if (limit.windowMinutes >= 28 * 24 * 60) return "monthly";
   if (limit.windowMinutes === 7 * 24 * 60) return "weekly";
   if (limit.windowMinutes === 24 * 60) return "daily";
   if (limit.windowMinutes % 60 === 0) return `${limit.windowMinutes / 60}-hour`;

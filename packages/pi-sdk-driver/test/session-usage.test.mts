@@ -8,7 +8,11 @@ import type { AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
 import type { SessionDriverEvent } from "@pi-gui/session-driver";
 import { PiSdkDriver } from "../dist/pi-sdk-driver.js";
 import { createAgentSessionRuntimeWithNpmFallback } from "../dist/npm-package-fallback.js";
-import { parsePlanLimitHeaders } from "../dist/session-usage.js";
+import {
+  parseAgyUsageJsonToPlanLimits,
+  parseGoogleAiUltraRateLimitStatus,
+  parsePlanLimitHeaders,
+} from "../dist/session-usage.js";
 
 type StreamFunction = AgentSessionRuntime["session"]["agent"]["streamFunction"];
 
@@ -200,4 +204,69 @@ await test("Claude unified limit headers parse as percentages", () => {
 
 await test("responses without plan headers report nothing", () => {
   assert.deepEqual(parsePlanLimitHeaders({ "content-type": "text/event-stream" }), []);
+});
+
+await test("Antigravity agy usage JSON maps matching Gemini vs Claude/GPT quota windows", () => {
+  const raw = JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                window: "weekly",
+                name: "Weekly Limit Remaining",
+                remaining_fraction: 0.53,
+                reset_time: "2026-12-19T22:02:13Z",
+              },
+              {
+                window: "5h",
+                name: "Five Hour Limit Remaining",
+                remaining_fraction: 0.94,
+                reset_time: "2026-12-15T10:19:58Z",
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { window: "weekly", name: "Weekly Limit Remaining", remaining_fraction: 0.8 },
+              { window: "5h", name: "Five Hour Limit Remaining", remaining_fraction: 0.9 },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const geminiLimits = parseAgyUsageJsonToPlanLimits(raw, "gemini-4-neon");
+  assert.deepEqual(geminiLimits, [
+    { windowMinutes: 300, usedPercent: 6, resetsAt: "2026-12-15T10:19:58Z" },
+    { windowMinutes: 10080, usedPercent: 47, resetsAt: "2026-12-19T22:02:13Z" },
+  ]);
+
+  const claudeLimits = parseAgyUsageJsonToPlanLimits(raw, "claude-opus-5-5");
+  assert.deepEqual(claudeLimits, [
+    { windowMinutes: 300, usedPercent: 10 },
+    { windowMinutes: 10080, usedPercent: 20 },
+  ]);
+});
+
+await test("Google AI Ultra 429 status maps to exhausted monthly plan limit", () => {
+  const limits = parseGoogleAiUltraRateLimitStatus(
+    429,
+    { "Retry-After": "1800" },
+    Date.parse("2026-12-15T05:00:00.000Z"),
+  );
+  assert.deepEqual(limits, [
+    {
+      windowMinutes: 30 * 24 * 60,
+      usedPercent: 100,
+      resetsAt: "2026-12-15T05:30:00.000Z",
+    },
+  ]);
+  assert.deepEqual(parseGoogleAiUltraRateLimitStatus(200, {}), []);
 });

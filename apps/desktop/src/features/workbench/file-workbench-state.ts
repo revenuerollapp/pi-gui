@@ -120,6 +120,14 @@ export function isMarkdownPath(path: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(path);
 }
 
+export function isHtmlArtifactPath(path: string): boolean {
+  return /\.(html|htm|svg)$/i.test(path);
+}
+
+export function isSvgPath(path: string): boolean {
+  return /\.svg$/i.test(path);
+}
+
 export function breadcrumbSegments(path: string): readonly string[] {
   return path.split("/").filter(Boolean);
 }
