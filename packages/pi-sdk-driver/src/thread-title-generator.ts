@@ -22,13 +22,19 @@ interface ThreadTitleGeneratorDeps {
   readonly agentDir: string;
 }
 
-const MAX_THREAD_TITLE_LENGTH = 36;
+const MAX_THREAD_TITLE_LENGTH = 60;
+const FALLBACK_TITLE_MODELS: readonly SessionModelSelection[] = [
+  { provider: "google-ai-ultra", modelId: "gemini-3.5-flash-lite" },
+  { provider: "google-ai-ultra", modelId: "gemini-4-hydrogen" },
+];
 const THREAD_TITLE_SYSTEM_PROMPT = [
-  "You generate concise UI thread titles for a coding assistant.",
+  "You generate concise, informative UI thread titles for a coding & ops assistant.",
   "Return only the title text.",
-  "Keep it short, usually 2 to 5 words.",
+  "Keep it specific and scannable: 4 to 8 words (max 56 characters).",
+  "Name the concrete system, repo, client, PR/ticket ID, or deliverable.",
+  "Never start with vague filler verbs like 'Look at', 'Use', 'Check', 'Find', 'Make', or 'Help me'.",
   "Use the same language as the source message.",
-  "Preserve ticket IDs exactly.",
+  "Preserve ticket and PR IDs exactly.",
   "No markdown, quotes, labels, or trailing punctuation.",
 ].join("\n");
 
@@ -65,10 +71,23 @@ export async function generateThreadTitle(
   };
   if (options.model) {
     const selectedModel = modelRuntime.getModel(options.model.provider, options.model.modelId);
-    if (!selectedModel) {
-      return null;
+    if (selectedModel) {
+      const selectedAuth = await modelRuntime.getAuth(selectedModel.provider);
+      if (selectedAuth?.auth.apiKey || selectedAuth?.auth.headers) {
+        createOptions.model = selectedModel;
+      }
     }
-    createOptions.model = selectedModel;
+  }
+  if (!createOptions.model) {
+    for (const candidate of FALLBACK_TITLE_MODELS) {
+      const fallbackModel = modelRuntime.getModel(candidate.provider, candidate.modelId);
+      if (!fallbackModel) continue;
+      const fallbackAuth = await modelRuntime.getAuth(fallbackModel.provider);
+      if (fallbackAuth?.auth.apiKey || fallbackAuth?.auth.headers) {
+        createOptions.model = fallbackModel;
+        break;
+      }
+    }
   }
   if (options.thinkingLevel) {
     createOptions.thinkingLevel = options.thinkingLevel as NonNullable<
@@ -89,7 +108,7 @@ export async function generateThreadTitle(
       return null;
     }
     const auth = await session.modelRuntime.getAuth(session.model.provider);
-    if (!auth?.auth.apiKey) {
+    if (!auth?.auth.apiKey && !auth?.auth.headers) {
       return null;
     }
 

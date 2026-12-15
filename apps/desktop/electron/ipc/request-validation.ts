@@ -32,6 +32,8 @@ import type {
   McpServerScope,
   NewMcpServerInput,
   TerminalSize,
+  ThreadSearchOptions,
+  ThreadSearchSource,
 } from "../../contracts/ipc";
 import {
   assertScheduledTaskSchedule,
@@ -450,6 +452,34 @@ export function expectWorkspaceFileListOptions(
   }
   const record = expectRecord(value, "options");
   return { force: expectOptionalBoolean(record.force, "options.force") };
+}
+
+const VALID_THREAD_SEARCH_SOURCES = new Set<ThreadSearchSource>(["pi", "claude", "codex"]);
+
+export function expectThreadSearchOptions(value: unknown): ThreadSearchOptions | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const record = expectRecord(value, "options");
+  let sources: readonly ThreadSearchSource[] | undefined;
+  if (record.sources !== undefined) {
+    if (!Array.isArray(record.sources)) {
+      throw new TypeError("options.sources must be an array");
+    }
+    sources = record.sources.map((item, idx) => {
+      if (typeof item !== "string" || !VALID_THREAD_SEARCH_SOURCES.has(item as ThreadSearchSource)) {
+        throw new TypeError(`options.sources[${idx}] must be "pi", "claude", or "codex"`);
+      }
+      return item as ThreadSearchSource;
+    });
+  }
+  const limit = expectOptionalNonNegativeInteger(record.limit, "options.limit");
+  return {
+    ...(sources ? { sources } : {}),
+    scheduledOnly: expectOptionalBoolean(record.scheduledOnly, "options.scheduledOnly"),
+    includeArchived: expectOptionalBoolean(record.includeArchived, "options.includeArchived"),
+    ...(limit !== undefined ? { limit } : {}),
+  };
 }
 
 export function expectComposerAttachments(

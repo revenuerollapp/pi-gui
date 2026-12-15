@@ -50,6 +50,9 @@ import {
 } from "./scheduled-tasks/scheduled-task-runtime";
 import { getChangedFiles, getFileDiff, stageFile } from "./platform/files/app-store-diff";
 import { listWorkspaceFiles, readWorkspaceFile } from "./platform/files/app-store-files";
+import { ThreadSearchIndex } from "./conversation/thread-search-index";
+
+const threadSearchIndex = new ThreadSearchIndex();
 import { resolveExistingWorkspacePath } from "./platform/files/workspace-paths";
 import { MAIN_DEV_RELOAD_MARKER } from "./dev-reload-main-probe";
 import { NotificationManager } from "./platform/notification-manager";
@@ -1234,6 +1237,10 @@ app
         validateComposerAttachments: (attachments) =>
           attachments.flatMap(validateComposerAttachmentPayload),
         listWorkspaceFiles,
+        searchThreads: async (query, options) => {
+          const state = store.snapshot();
+          return threadSearchIndex.search(state.workspaces, query, options, state.scheduledTasks);
+        },
         readWorkspaceFile,
         revealWorkspaceFile: async (workspacePath, filePath) => {
           const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);

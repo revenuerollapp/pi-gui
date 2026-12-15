@@ -15,6 +15,8 @@ import {
   type ChangedFilesResult,
   type CustomProviderProbeInput,
   type CustomProviderProbeResult,
+  type ThreadSearchMatch,
+  type ThreadSearchOptions,
 } from "../../contracts/ipc";
 import type { DesktopAppStore } from "../application/app-store";
 import type { NotificationPermissionService } from "../platform/notification-permission";
@@ -63,6 +65,7 @@ import {
   expectThemeMode,
   expectThemePresetId,
   expectThreadGrouping,
+  expectThreadSearchOptions,
   expectThinkingLevel,
   expectWorkspaceFileListOptions,
   expectExtensionActionRequest,
@@ -211,6 +214,10 @@ export interface DesktopIpcCapabilities {
     workspacePath: string,
     options?: { readonly force?: boolean },
   ) => Promise<readonly unknown[]>;
+  readonly searchThreads: (
+    query: string,
+    options?: ThreadSearchOptions,
+  ) => Promise<readonly ThreadSearchMatch[]>;
   readonly readWorkspaceFile: (workspacePath: string, filePath: string) => Promise<unknown>;
   readonly revealWorkspaceFile: (workspacePath: string, filePath: string) => Promise<void>;
   readonly getChangedFiles: (workspacePath: string) => Promise<ChangedFilesResult>;
@@ -1103,6 +1110,15 @@ function registerWorkspaceFileIpc(
       }
       const options = expectWorkspaceFileListOptions(rawOptions);
       return capabilities.listWorkspaceFiles(workspacePath, options);
+    },
+  );
+  ipcMain.handle(
+    desktopIpc.searchThreads,
+    async (event, rawQuery: unknown, rawOptions: unknown) => {
+      windows.windowForSender(event.sender);
+      const query = expectString(rawQuery, "query");
+      const options = expectThreadSearchOptions(rawOptions);
+      return capabilities.searchThreads(query, options);
     },
   );
   ipcMain.handle(

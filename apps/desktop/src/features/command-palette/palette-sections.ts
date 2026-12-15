@@ -26,13 +26,30 @@ function rankedSection(
   limit: number,
 ): { readonly section: PaletteSection; readonly topScore: number } {
   const ranked = rankByFuzzy(candidates, query, (candidate) => candidate.title, limit);
+  const items: PaletteItem[] = ranked.map(({ item, match }) => ({
+    ...item,
+    titleMatches: match.positions,
+  }));
+
+  if (id === "chats" && items.length < limit) {
+    const seen = new Set(items.map((item) => item.id));
+    for (const candidate of candidates) {
+      if (items.length >= limit) break;
+      if ((candidate.id.startsWith("deep:") || candidate.id.startsWith("ext:")) && !seen.has(candidate.id)) {
+        seen.add(candidate.id);
+        items.push(candidate);
+      }
+    }
+  }
+
   return {
     section: {
       id,
       label,
-      items: ranked.map(({ item, match }) => ({ ...item, titleMatches: match.positions })),
+      items,
     },
-    topScore: ranked[0]?.match.score ?? Number.NEGATIVE_INFINITY,
+    topScore:
+      ranked[0]?.match.score ?? (items.length > 0 ? 1 : Number.NEGATIVE_INFINITY),
   };
 }
 

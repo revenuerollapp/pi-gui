@@ -45,8 +45,10 @@ import {
   ExtensionIcon,
   FolderIcon,
   PinIcon,
+  PlugIcon,
   PlusIcon,
   RestoreIcon,
+  SearchIcon,
   SettingsIcon,
   SkillIcon,
   ClockIcon,
@@ -56,6 +58,8 @@ import {
   getDesktopShortcutLabel,
   THREAD_SHORTCUT_SLOT_COUNT,
   type PiDesktopApi,
+  type ThreadSearchMatch,
+  type ThreadSearchSource,
 } from "../../../contracts/ipc";
 import { formatRelativeTime } from "../../lib/string-utils";
 import { PaneResizeHandle, type PaneWidthBounds } from "../../ui/pane-resize-handle";
@@ -102,6 +106,7 @@ interface SidebarProps {
   readonly onSetActiveView: (view: AppView) => void;
   readonly onOpenSkills: (workspaceId?: string) => void;
   readonly onOpenExtensions: (workspaceId?: string) => void;
+  readonly onOpenMcp: (workspaceId?: string) => void;
   readonly onOpenSettings: (workspaceId?: string) => void;
   readonly onArchiveSession: (target: { workspaceId: string; sessionId: string }) => void;
   readonly onSelectSession: (target: { workspaceId: string; sessionId: string }) => void;
@@ -158,6 +163,7 @@ export function Sidebar(props: SidebarProps) {
     onSetActiveView,
     onOpenSkills,
     onOpenExtensions,
+    onOpenMcp,
     onOpenSettings,
     onArchiveSession,
     onSelectSession,
@@ -176,6 +182,94 @@ export function Sidebar(props: SidebarProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [expandedHistory, setExpandedHistory] = useState<ReadonlySet<string>>(() => new Set());
   const [collapsedThreads, setCollapsedThreads] = useState<ReadonlySet<string>>(() => new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchSourceFilter, setSearchSourceFilter] = useState<"all" | ThreadSearchSource>("all");
+  const [searchScheduledOnly, setSearchScheduledOnly] = useState(false);
+  const [searchIncludeArchived, setSearchIncludeArchived] = useState(false);
+  const [searchResults, setSearchResults] = useState<readonly ThreadSearchMatch[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const isSearching = searchQuery.trim().length > 0 || searchScheduledOnly;
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed && !searchScheduledOnly) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      const sources: readonly ThreadSearchSource[] | undefined =
+        searchSourceFilter === "all" ? undefined : [searchSourceFilter];
+      void api
+        .searchThreads(trimmed, {
+          ...(sources ? { sources } : {}),
+          scheduledOnly: searchScheduledOnly,
+          includeArchived: searchIncludeArchived,
+          limit: 80,
+        })
+        .then((matches) => {
+          if (!cancelled) {
+            setSearchResults(matches);
+            setSearchLoading(false);
+          }
+        })
+        .catch((error: unknown) => {
+          console.error("[renderer] searchThreads failed", error);
+          if (!cancelled) {
+            setSearchLoading(false);
+          }
+        });
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [api, searchIncludeArchived, searchQuery, searchScheduledOnly, searchSourceFilter]);
+
+  const handleOpenSearchMatch = (match: ThreadSearchMatch) => {
+    if (match.source === "pi") {
+      if (match.workspaceId && match.sessionId) {
+        onSelectSession({ workspaceId: match.workspaceId, sessionId: match.sessionId });
+        return;
+      }
+      if (match.subSource === "pi_scheduled") {
+        onSetActiveView("scheduled");
+        return;
+      }
+    }
+    const targetWorkspaceId = selectedWorkspace?.id ?? visibleWorkspaces[0]?.id;
+    if (!targetWorkspaceId) {
+      return;
+    }
+    const label = match.isScheduled
+      ? `${match.workspaceName} (Scheduled)`
+      : match.workspaceName;
+    const handoffLines = [
+      `Inspect and continue this ${label} thread: "${match.title}"`,
+      ...(match.localPath ? [`Session file: ${match.localPath}`] : []),
+      ...(match.snippet ? [`Context: ${match.snippet}`] : []),
+    ];
+    const handoffPrompt = handoffLines.join("\n");
+    void updateSnapshot(setSnapshot, async () => {
+      const nextState = await api.createSession({ workspaceId: targetWorkspaceId });
+      if (nextState.selectedWorkspaceId && nextState.selectedSessionId) {
+        return api.updateComposerDraft(handoffPrompt, {
+          workspaceId: nextState.selectedWorkspaceId,
+          sessionId: nextState.selectedSessionId,
+        });
+      }
+      return nextState;
+    }).catch((error: unknown) => {
+      console.error("[renderer] external thread handoff failed", error);
+    });
+  };
   const toggleThread = (key: string) =>
     setCollapsedThreads((current) => {
       const next = new Set(current);
@@ -508,6 +602,15 @@ export function Sidebar(props: SidebarProps) {
           </button>
           <button
             className="sidebar__nav-item"
+            data-testid="sidebar-mcp"
+            type="button"
+            onClick={() => onOpenMcp(selectedWorkspace?.rootWorkspaceId ?? selectedWorkspace?.id)}
+          >
+            <PlugIcon />
+            <span>MCP</span>
+          </button>
+          <button
+            className="sidebar__nav-item"
             type="button"
             onClick={() =>
               onOpenSettings(selectedWorkspace?.rootWorkspaceId ?? selectedWorkspace?.id)
@@ -523,6 +626,16 @@ export function Sidebar(props: SidebarProps) {
         <div className="section__head">
           <span>Threads</span>
           <div className="section__tools">
+            <button
+              aria-label="Filter scheduled threads"
+              aria-pressed={searchScheduledOnly}
+              className={`icon-button${searchScheduledOnly ? " icon-button--active" : ""}`}
+              title="Show scheduled & recurring threads (Pi, Claude, Codex)"
+              type="button"
+              onClick={() => setSearchScheduledOnly((current) => !current)}
+            >
+              <ClockIcon />
+            </button>
             <ThreadGroupingControl
               grouping={threadGrouping}
               onChange={(grouping) => {
@@ -550,7 +663,132 @@ export function Sidebar(props: SidebarProps) {
           </div>
         </div>
 
-        {visibleWorkspaces.length === 0 ? (
+        <div className="sidebar__search">
+          <label className="sidebar__search-field">
+            <SearchIcon />
+            <input
+              ref={searchInputRef}
+              aria-label="Search threads"
+              className="sidebar__search-input"
+              placeholder="Search Pi, Claude, Codex…"
+              type="search"
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setSearchQuery("");
+                  setSearchScheduledOnly(false);
+                  searchInputRef.current?.blur();
+                }
+              }}
+            />
+            {(searchQuery || searchScheduledOnly) && (
+              <button
+                aria-label="Clear search"
+                className="sidebar__search-clear"
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSearchScheduledOnly(false);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </label>
+          {(searchFocused || isSearching || searchSourceFilter !== "all" || searchIncludeArchived) && (
+            <div className="sidebar__search-filters" role="group" aria-label="Search filters">
+              {(["all", "pi", "claude", "codex"] as const).map((source) => (
+                <button
+                  key={source}
+                  className={`sidebar__search-chip${searchSourceFilter === source ? " sidebar__search-chip--active" : ""}`}
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setSearchSourceFilter(source)}
+                >
+                  {source === "all"
+                    ? "All"
+                    : source === "pi"
+                      ? "Pi"
+                      : source === "claude"
+                        ? "Claude"
+                        : "Codex"}
+                </button>
+              ))}
+              <button
+                className={`sidebar__search-chip${searchScheduledOnly ? " sidebar__search-chip--active" : ""}`}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setSearchScheduledOnly((current) => !current)}
+              >
+                Scheduled
+              </button>
+              <button
+                className={`sidebar__search-chip${searchIncludeArchived ? " sidebar__search-chip--active" : ""}`}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setSearchIncludeArchived((current) => !current)}
+              >
+                Archived
+              </button>
+            </div>
+          )}
+        </div>
+
+        {isSearching ? (
+          <div className="sidebar__search-results" data-testid="sidebar-search-results">
+            {searchLoading && searchResults.length === 0 ? (
+              <div className="sidebar__search-empty">Searching threads…</div>
+            ) : searchResults.length === 0 ? (
+              <div className="sidebar__search-empty">
+                {searchScheduledOnly && !searchQuery.trim()
+                  ? "No scheduled threads found."
+                  : "No matching threads."}
+              </div>
+            ) : (
+              searchResults.map((match) => (
+                <button
+                  key={match.id}
+                  className="sidebar__search-row"
+                  type="button"
+                  onClick={() => handleOpenSearchMatch(match)}
+                >
+                  <div className="sidebar__search-row-head">
+                    <span className="sidebar__search-row-title">{match.title}</span>
+                    {match.updatedAt && (
+                      <span className="sidebar__search-row-time">
+                        {formatRelativeTime(match.updatedAt)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="sidebar__search-row-meta">
+                    <span className={`sidebar__source-badge sidebar__source-badge--${match.source}`}>
+                      {match.source === "pi" ? "Pi" : match.workspaceName}
+                    </span>
+                    {match.isScheduled && (
+                      <span className="sidebar__source-badge sidebar__source-badge--scheduled">
+                        Scheduled
+                      </span>
+                    )}
+                    {match.archived && (
+                      <span className="sidebar__source-badge sidebar__source-badge--archived">
+                        Archived
+                      </span>
+                    )}
+                    {match.source === "pi" && (
+                      <span className="sidebar__search-row-ws">{match.workspaceName}</span>
+                    )}
+                  </div>
+                  {match.snippet && (
+                    <div className="sidebar__search-row-snippet">{match.snippet}</div>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        ) : visibleWorkspaces.length === 0 ? (
           <div className="empty-state" data-testid="empty-state">
             <h2>No folders yet</h2>
             <p>Open a project folder to start building a workspace and session list.</p>

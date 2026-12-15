@@ -31,6 +31,8 @@ import {
   type TerminalExitEvent,
   type TerminalPanelSnapshot,
   type TerminalSize,
+  type ThreadSearchMatch,
+  type ThreadSearchOptions,
 } from "../contracts/ipc";
 import type { ExtensionActionEffect, ExtensionActionRequest } from "../contracts/extension-actions";
 import type { ClipboardImageRead } from "../contracts/composer-attachments";
@@ -597,6 +599,10 @@ contextBridge.exposeInMainWorld("piApp", {
     }>,
   listWorkspaceFiles: (workspaceId: string, options?: { readonly force?: boolean }) =>
     ipcRenderer.invoke(desktopIpc.listWorkspaceFiles, workspaceId, options) as Promise<string[]>,
+  searchThreads: (query: string, options?: ThreadSearchOptions) =>
+    ipcRenderer.invoke(desktopIpc.searchThreads, query, options) as Promise<
+      readonly ThreadSearchMatch[]
+    >,
   readWorkspaceFile: (workspaceId: string, filePath: string) =>
     ipcRenderer.invoke(
       desktopIpc.readWorkspaceFile,

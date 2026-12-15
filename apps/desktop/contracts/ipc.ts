@@ -225,6 +225,7 @@ export const desktopIpc = {
   minimizeWindow: "pi-gui:minimize-window",
   closeWindow: "pi-gui:close-window",
   listWorkspaceFiles: "pi-gui:list-workspace-files",
+  searchThreads: "pi-gui:search-threads",
   readWorkspaceFile: "pi-gui:read-workspace-file",
   revealWorkspaceFile: "pi-gui:reveal-workspace-file",
   getChangedFiles: "pi-gui:get-changed-files",
@@ -720,6 +721,31 @@ export function isCloseFocusedSurfaceShortcut(input: {
  */
 export const drawWindowControlsArgument = "--pi-draw-window-controls";
 
+export type ThreadSearchSource = "pi" | "claude" | "codex";
+
+export interface ThreadSearchOptions {
+  readonly sources?: readonly ThreadSearchSource[];
+  readonly scheduledOnly?: boolean;
+  readonly includeArchived?: boolean;
+  readonly limit?: number;
+}
+
+export interface ThreadSearchMatch {
+  readonly id: string;
+  readonly source: ThreadSearchSource;
+  readonly subSource: string;
+  readonly workspaceId?: string;
+  readonly sessionId?: string;
+  readonly title: string;
+  readonly workspaceName: string;
+  readonly matchSource: "title" | "content";
+  readonly snippet?: string;
+  readonly updatedAt: string;
+  readonly archived: boolean;
+  readonly isScheduled: boolean;
+  readonly localPath?: string;
+}
+
 export interface PiDesktopApi {
   platform: NodeJS.Platform;
   /** True when the window has no native title bar and the app draws its own. */
@@ -909,6 +935,10 @@ export interface PiDesktopApi {
     workspaceId: string,
     options?: { readonly force?: boolean },
   ): Promise<string[]>;
+  searchThreads(
+    query: string,
+    options?: ThreadSearchOptions,
+  ): Promise<readonly ThreadSearchMatch[]>;
   readWorkspaceFile(workspaceId: string, filePath: string): Promise<WorkspaceFilePreview>;
   revealWorkspaceFile(workspaceId: string, filePath: string): Promise<void>;
   getChangedFiles(workspaceId: string): Promise<ChangedFilesResult>;

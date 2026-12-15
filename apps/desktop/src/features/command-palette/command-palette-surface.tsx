@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { WorkspaceRecord, WorkspaceSessionTarget } from "../../../contracts/desktop-state";
-import type { PiDesktopApi } from "../../../contracts/ipc";
+import type { PiDesktopApi, ThreadSearchMatch } from "../../../contracts/ipc";
 import { sessionLastInteractedAt } from "../../../contracts/thread-recency";
 import { formatRelativeTime } from "../../lib/string-utils";
 import { ChatIcon, FileIcon, FolderIcon, ModelIcon } from "../../ui/icons";
@@ -76,6 +76,7 @@ export function CommandPaletteSurface({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CommandFilter>("all");
   const [listing, setListing] = useState<FileListing>({ status: "loading" });
+  const [deepMatches, setDeepMatches] = useState<readonly ThreadSearchMatch[]>([]);
   const fileWorkspaceId = fileScope?.workspaceId;
   const files = listing.status === "ready" ? listing.files : undefined;
   // Ranking a large tree can take tens of milliseconds; keep typing responsive.
@@ -105,26 +106,129 @@ export function CommandPaletteSurface({
     };
   }, [api, fileWorkspaceId, mode]);
 
-  // Cheap for hundreds of threads; only the file ranking is memoized.
-  const chatCandidates: readonly PaletteCandidate[] = threads.map((thread) => {
-    const target = { workspaceId: thread.workspaceId, sessionId: thread.session.id };
-    const isCurrent =
-      currentThread?.workspaceId === target.workspaceId &&
-      currentThread.sessionId === target.sessionId;
-    return {
-      id: `chat:${target.workspaceId}:${target.sessionId}`,
-      title: thread.session.title,
-      detail: [thread.contextLabel, formatRelativeTime(sessionLastInteractedAt(thread.session))]
-        .filter(Boolean)
-        .join(" · "),
-      icon: <ChatIcon />,
-      hint: isCurrent ? "Current" : thread.session.status === "running" ? "Running" : undefined,
-      run: () => {
-        onClose();
-        onOpenThread(target);
-      },
+  useEffect(() => {
+    if (mode !== "commands") {
+      return;
+    }
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setDeepMatches([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api
+        .searchThreads(trimmed, { includeArchived: false, limit: 30 })
+        .then((matches) => {
+          if (!cancelled) setDeepMatches(matches);
+        })
+        .catch(() => undefined);
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-  });
+  }, [api, mode, query]);
+
+  // Cheap for hundreds of threads; only the file ranking is memoized.
+  const chatCandidates: readonly PaletteCandidate[] = useMemo(() => {
+    const existingPiIds = new Set<string>();
+    const base: PaletteCandidate[] = threads.map((thread) => {
+      const target = { workspaceId: thread.workspaceId, sessionId: thread.session.id };
+      existingPiIds.add(`${target.workspaceId}:${target.sessionId}`);
+      const isCurrent =
+        currentThread?.workspaceId === target.workspaceId &&
+        currentThread.sessionId === target.sessionId;
+      return {
+        id: `chat:${target.workspaceId}:${target.sessionId}`,
+        title: thread.session.title,
+        detail: [thread.contextLabel, formatRelativeTime(sessionLastInteractedAt(thread.session))]
+          .filter(Boolean)
+          .join(" · "),
+        icon: <ChatIcon />,
+        hint: isCurrent ? "Current" : thread.session.status === "running" ? "Running" : undefined,
+        run: () => {
+          onClose();
+          onOpenThread(target);
+        },
+      };
+    });
+
+    if (query.trim().length < 2 || deepMatches.length === 0) {
+      return base;
+    }
+
+    const extra: PaletteCandidate[] = [];
+    for (const match of deepMatches) {
+      if (match.source === "pi" && match.workspaceId && match.sessionId) {
+        const key = `${match.workspaceId}:${match.sessionId}`;
+        if (match.matchSource === "title" && existingPiIds.has(key)) {
+          continue;
+        }
+        const wsId = match.workspaceId;
+        const sId = match.sessionId;
+        extra.push({
+          id: `deep:${match.id}`,
+          title: match.title,
+          detail: [
+            match.isScheduled ? "Scheduled" : match.workspaceName,
+            match.snippet,
+            match.updatedAt ? formatRelativeTime(match.updatedAt) : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          icon: <ChatIcon />,
+          hint: match.matchSource === "content" ? "Content" : undefined,
+          run: () => {
+            onClose();
+            onOpenThread({ workspaceId: wsId, sessionId: sId });
+          },
+        });
+      } else if (match.source === "claude" || match.source === "codex") {
+        const targetWorkspaceId = currentThread?.workspaceId ?? workspaces[0]?.id;
+        extra.push({
+          id: `ext:${match.id}`,
+          title: match.title,
+          detail: [
+            match.workspaceName,
+            match.isScheduled ? "Scheduled" : "",
+            match.snippet,
+            match.updatedAt ? formatRelativeTime(match.updatedAt) : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          icon: <ChatIcon />,
+          hint: match.isScheduled ? "Scheduled" : match.source === "claude" ? "Claude" : "Codex",
+          run: () => {
+            onClose();
+            if (!targetWorkspaceId) return;
+            const label = match.isScheduled
+              ? `${match.workspaceName} (Scheduled)`
+              : match.workspaceName;
+            const prompt = [
+              `Inspect and continue this ${label} thread: "${match.title}"`,
+              ...(match.localPath ? [`Session file: ${match.localPath}`] : []),
+              ...(match.snippet ? [`Context: ${match.snippet}`] : []),
+            ].join("\n");
+            void api
+              .createSession({ workspaceId: targetWorkspaceId })
+              .then((nextState) => {
+                if (nextState.selectedWorkspaceId && nextState.selectedSessionId) {
+                  return api.updateComposerDraft(prompt, {
+                    workspaceId: nextState.selectedWorkspaceId,
+                    sessionId: nextState.selectedSessionId,
+                  });
+                }
+                return nextState;
+              })
+              .catch(() => undefined);
+          },
+        });
+      }
+    }
+
+    return [...base, ...extra];
+  }, [api, currentThread, deepMatches, onClose, onOpenThread, query, threads, workspaces]);
 
   const workspaceCandidates: readonly PaletteCandidate[] = workspaces.map((workspace) => ({
     id: `workspace:${workspace.id}`,
