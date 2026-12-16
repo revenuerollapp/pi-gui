@@ -55,6 +55,7 @@ import { ThreadSearchIndex } from "./conversation/thread-search-index";
 const threadSearchIndex = new ThreadSearchIndex();
 import { resolveExistingWorkspacePath } from "./platform/files/workspace-paths";
 import { exportArtifactToPdf, openArtifactInBrowser } from "./platform/files/artifact-actions";
+import { parseSafeExternalFileUrl } from "./platform/external-file-link";
 import { buildPiWebSessionUrl, openExternalUrlOrLog } from "./platform/pi-web-link";
 import { MAIN_DEV_RELOAD_MARKER } from "./dev-reload-main-probe";
 import { NotificationManager } from "./platform/notification-manager";
@@ -354,6 +355,26 @@ function openExternalWebUrl(url: string): boolean {
   return true;
 }
 
+function openExternalFileUrl(url: string): boolean {
+  const localPath = parseSafeExternalFileUrl(url);
+  if (!localPath) {
+    return false;
+  }
+  void openExternalUrlOrLog(localPath, async (targetPath) => {
+    const errorMessage = await shell.openPath(targetPath);
+    if (errorMessage) {
+      throw new Error(errorMessage);
+    }
+  }).catch((error) => {
+    console.error(`Failed to open external local file: ${localPath}`, error);
+  });
+  return true;
+}
+
+function openExternalLinkUrl(url: string): boolean {
+  return openExternalWebUrl(url) || openExternalFileUrl(url);
+}
+
 /** MCP sign-in pages: any https URL, or http only on this machine (a local OAuth server). */
 function openMcpSignInUrl(url: string): void {
   const parsed = parseExternalWebUrl(url);
@@ -501,7 +522,7 @@ function createWindow(): BrowserWindow {
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (!isInAppNavigationUrl(url)) {
-      openExternalWebUrl(url);
+      openExternalLinkUrl(url);
     }
     return { action: "deny" };
   });
@@ -527,7 +548,7 @@ function createWindow(): BrowserWindow {
       return;
     }
     event.preventDefault();
-    openExternalWebUrl(url);
+    openExternalLinkUrl(url);
   });
 
   window.on("close", (event) => {
@@ -1252,6 +1273,7 @@ app
           openArtifactInBrowser(workspacePath, filePath, async (url) => {
             await openExternalUrlOrLog(url, (targetUrl) => shell.openExternal(targetUrl));
           }),
+        openExternalFile: async (url) => openExternalFileUrl(url),
         exportWorkspaceFileToPdf: (workspacePath, filePath) =>
           exportArtifactToPdf(workspacePath, filePath),
         openSessionInPiWeb: async (sessionId) => {

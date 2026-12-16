@@ -3,13 +3,15 @@
 
 export interface WorkspaceFileLine {
   readonly path: string;
-  readonly line: number;
-  readonly endLine: number;
+  readonly line?: number;
+  readonly endLine?: number;
 }
 
-const FILE_LINE_PATTERN = /^(.*?)(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+))$/;
+const FILE_LINE_PATTERN = /^(.*?)(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+)(?:-L?(\d+))?)$/;
 const PATH_START = /^[\p{L}\p{N}./_~@]$/u;
 const LINE_NUMBER = /^[1-9]\d{0,6}$/;
+const LINK_FILE_LINE_SUFFIX = /^(.*?)(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+)(?:-L?(\d+))?)$/;
+const UNSAFE_SCHEME = /^(https?|mailto|javascript|data|tel|about):/i;
 
 interface MarkdownNode {
   type: string;
@@ -39,7 +41,7 @@ export function parseWorkspaceFileLine(
   }
   const rawPath = match[1];
   const lineText = match[5] ?? match[2];
-  const endText = match[3];
+  const endText = match[6] ?? match[3];
   if (!rawPath || rawPath.includes(":")) {
     return null;
   }
@@ -59,8 +61,85 @@ export function parseWorkspaceFileLine(
   return { path: relative, line, endLine };
 }
 
+/**
+ * Parses an explicit Markdown link destination (`[label](href)`) pointing to a file
+ * inside the current workspace, supporting workspace-relative paths (`./plans/plan.md`),
+ * workspace-internal `file://` URLs (`file:///abs/workspace/plan.md` or `file://./plan.md`),
+ * and optional `:line`, `:start-end`, or `#Lstart-Lend` suffixes.
+ */
+export function parseWorkspaceFileLink(
+  raw: string,
+  workspacePath: string | null,
+): WorkspaceFileLine | null {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    /[\r\n\t]/.test(trimmed) ||
+    trimmed.includes("\\") ||
+    UNSAFE_SCHEME.test(trimmed)
+  ) {
+    return null;
+  }
+
+  let candidate = trimmed;
+  if (/^file:\/\//i.test(candidate)) {
+    if (/^file:\/\/\.\//i.test(candidate)) {
+      candidate = candidate.slice("file://".length);
+    } else {
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "file:" || (parsed.hostname && parsed.hostname !== "localhost")) {
+          return null;
+        }
+        candidate = `${decodeURIComponent(parsed.pathname)}${parsed.hash}`;
+      } catch {
+        return null;
+      }
+    }
+  } else if (candidate.includes("://")) {
+    return null;
+  }
+
+  let rawPath = candidate;
+  let line: number | undefined;
+  let endLine: number | undefined;
+  const suffixMatch = LINK_FILE_LINE_SUFFIX.exec(candidate);
+  if (suffixMatch) {
+    const matchedPath = suffixMatch[1];
+    const lineText = suffixMatch[5] ?? suffixMatch[2];
+    const endText = suffixMatch[6] ?? suffixMatch[3];
+    const parsedLine = parseLineNumber(lineText);
+    const parsedEnd = endText === undefined ? parsedLine : parseLineNumber(endText);
+    if (!matchedPath || parsedLine === null || parsedEnd === null || parsedEnd < parsedLine) {
+      return null;
+    }
+    rawPath = matchedPath;
+    line = parsedLine;
+    endLine = parsedEnd;
+  } else if (rawPath.includes("#") || rawPath.includes("?")) {
+    const cleanPath = rawPath.split(/[?#]/, 1)[0] ?? "";
+    if (!cleanPath) {
+      return null;
+    }
+    rawPath = cleanPath;
+  }
+
+  if (!rawPath || rawPath.includes(":")) {
+    return null;
+  }
+
+  const relative = toWorkspaceRelative(rawPath, workspacePath);
+  if (!relative || !isSafeRelativePath(relative)) {
+    return null;
+  }
+  return line === undefined ? { path: relative } : { path: relative, line, endLine: endLine ?? line };
+}
+
 export function encodeWorkspaceFileLine(file: WorkspaceFileLine): string {
-  return `${file.line}:${file.endLine}:${encodeURIComponent(file.path)}`;
+  const line = file.line ?? 0;
+  const endLine = file.endLine ?? line;
+  return `${line}:${endLine}:${encodeURIComponent(file.path)}`;
 }
 
 export function workspaceFileLineFromAnchorProps(props: object): WorkspaceFileLine | null {
@@ -77,11 +156,8 @@ export function decodeWorkspaceFileLine(value: string | undefined): WorkspaceFil
   if (!match) {
     return null;
   }
-  const line = parseLineNumber(match[1]);
-  const endLine = parseLineNumber(match[2]);
-  if (line === null || endLine === null || endLine < line) {
-    return null;
-  }
+  const lineText = match[1];
+  const endText = match[2];
   let path: string;
   try {
     path = decodeURIComponent(match[3] ?? "");
@@ -89,6 +165,14 @@ export function decodeWorkspaceFileLine(value: string | undefined): WorkspaceFil
     return null;
   }
   if (!isSafeRelativePath(path)) {
+    return null;
+  }
+  if (lineText === "0" && endText === "0") {
+    return { path };
+  }
+  const line = parseLineNumber(lineText);
+  const endLine = parseLineNumber(endText);
+  if (line === null || endLine === null || endLine < line) {
     return null;
   }
   return { path, line, endLine };
@@ -117,7 +201,11 @@ function annotateFileLines(node: MarkdownNode, workspacePath: string | null): vo
       continue;
     }
     if (child.type === "link" && typeof child.url === "string") {
-      const file = parseWorkspaceFileLine(decodeLinkDestination(child.url), workspacePath);
+      const destination = decodeLinkDestination(child.url);
+      const file =
+        parseWorkspaceFileLine(destination, workspacePath) ??
+        parseWorkspaceFileLink(child.url, workspacePath) ??
+        parseWorkspaceFileLink(destination, workspacePath);
       if (file) {
         child.url = "";
         child.data = {

@@ -225,6 +225,7 @@ export interface DesktopIpcCapabilities {
     workspacePath: string,
     filePath: string,
   ) => Promise<{ readonly url: string }>;
+  readonly openExternalFile: (url: string) => Promise<boolean>;
   readonly exportWorkspaceFileToPdf: (
     workspacePath: string,
     filePath: string,
@@ -307,6 +308,16 @@ export function registerDesktopIpc({
   });
   handleMainFrame(desktopIpc.openSessionInPiWeb, expectSessionTarget, (target) =>
     capabilities.openSessionInPiWeb(target.sessionId),
+  );
+  handleMainFrame(
+    desktopIpc.openExternalFile,
+    (raw: unknown): string => {
+      if (typeof raw !== "string") {
+        throw new Error("Expected file URL string");
+      }
+      return raw;
+    },
+    (url) => capabilities.openExternalFile(url),
   );
   handleMainFrame(
     desktopIpc.refreshMultiPoolQuota,

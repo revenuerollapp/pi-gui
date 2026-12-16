@@ -230,6 +230,7 @@ export const desktopIpc = {
   readWorkspaceFile: "pi-gui:read-workspace-file",
   revealWorkspaceFile: "pi-gui:reveal-workspace-file",
   openWorkspaceFileInBrowser: "pi-gui:open-workspace-file-in-browser",
+  openExternalFile: "pi-gui:open-external-file",
   exportWorkspaceFileToPdf: "pi-gui:export-workspace-file-to-pdf",
   openSessionInPiWeb: "pi-gui:open-session-in-pi-web",
   refreshMultiPoolQuota: "pi-gui:refresh-multi-pool-quota",
@@ -950,6 +951,7 @@ export interface PiDesktopApi {
     workspaceId: string,
     filePath: string,
   ): Promise<{ readonly url: string }>;
+  openExternalFile(url: string): Promise<boolean>;
   exportWorkspaceFileToPdf(
     workspaceId: string,
     filePath: string,

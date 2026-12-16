@@ -1,11 +1,17 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { parseSafeExternalFileUrl } from "../../electron/platform/external-file-link";
 import {
   decodeWorkspaceFileLine,
   encodeWorkspaceFileLine,
   parseWorkspaceFileLine,
+  parseWorkspaceFileLink,
   remarkWorkspaceFileLines,
   workspaceFileLineFromAnchorProps,
 } from "../../src/features/conversation/workspace-file-line";
@@ -162,3 +168,88 @@ function textOf(node: MarkdownWalkNode): string {
   }
   return (node.children ?? []).map((child) => textOf(child)).join("");
 }
+
+test("parseWorkspaceFileLink resolves relative and file:// workspace links with or without line numbers", () => {
+  expect(parseWorkspaceFileLink("./plans/post-reboot.md", WORKSPACE)).toEqual({
+    path: "plans/post-reboot.md",
+  });
+  expect(parseWorkspaceFileLink("dashboard.html", WORKSPACE)).toEqual({
+    path: "dashboard.html",
+  });
+  expect(parseWorkspaceFileLink("file:///repo/plans/post-reboot.md", WORKSPACE)).toEqual({
+    path: "plans/post-reboot.md",
+  });
+  expect(parseWorkspaceFileLink("file:///repo/src/app.ts#L10-L20", WORKSPACE)).toEqual({
+    path: "src/app.ts",
+    line: 10,
+    endLine: 20,
+  });
+  expect(parseWorkspaceFileLink("file://./reports/summary.html", WORKSPACE)).toEqual({
+    path: "reports/summary.html",
+  });
+  expect(
+    parseWorkspaceFileLink(
+      "file:///Users/test/My%20Drive/PI%20Orchestration/plans/my%20plan.md",
+      "/Users/test/My Drive/PI Orchestration",
+    ),
+  ).toEqual({
+    path: "plans/my plan.md",
+  });
+
+  // Rejects external paths, traversal, web links, and anchors
+  expect(parseWorkspaceFileLink("file:///other/plan.md", WORKSPACE)).toBeNull();
+  expect(parseWorkspaceFileLink("../secret.md", WORKSPACE)).toBeNull();
+  expect(parseWorkspaceFileLink("https://example.com/plan.md", WORKSPACE)).toBeNull();
+  expect(parseWorkspaceFileLink("#heading", WORKSPACE)).toBeNull();
+});
+
+test("remarkWorkspaceFileLines turns workspace markdown/artifact links into clickable workspace buttons while keeping external file:// links as anchors", () => {
+  const text = [
+    "Review [Plan](./plans/apfs-plan.md) and [Dashboard](file:///repo/reports/dashboard.html).",
+    "External [Brain Plan](file:///other/brain/post_reboot_apfs_plan.md).",
+  ].join("\n");
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkWorkspaceFileLines(WORKSPACE));
+  const tree = processor.runSync(processor.parse(text));
+  const workspaceLinks: Array<{ readonly label: string; readonly path: string; readonly line?: number }> = [];
+  const remainingHrefs: string[] = [];
+  walkMarkdown(tree, (node) => {
+    if (node.type !== "link") return;
+    const encoded = node.data?.hProperties?.dataWorkspaceFileLine;
+    if (encoded) {
+      const decoded = decodeWorkspaceFileLine(encoded);
+      if (decoded) {
+        workspaceLinks.push({ label: textOf(node), path: decoded.path, line: decoded.line });
+      }
+    } else if (node.url) {
+      remainingHrefs.push(node.url);
+    }
+  });
+  expect(workspaceLinks).toEqual([
+    { label: "Plan", path: "plans/apfs-plan.md", line: undefined },
+    { label: "Dashboard", path: "reports/dashboard.html", line: undefined },
+  ]);
+  expect(remainingHrefs).toEqual(["file:///other/brain/post_reboot_apfs_plan.md"]);
+});
+
+test("parseSafeExternalFileUrl allows existing safe document/artifact files and rejects executables or missing files", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-gui-ext-file-"));
+  try {
+    const mdPath = join(dir, "post_reboot_apfs_plan.md");
+    const htmlPath = join(dir, "dashboard.html");
+    const shPath = join(dir, "danger.sh");
+    await writeFile(mdPath, "# Plan\n", "utf8");
+    await writeFile(htmlPath, "<h1>Hi</h1>", "utf8");
+    await writeFile(shPath, "#!/bin/sh\necho hi\n", "utf8");
+
+    expect(parseSafeExternalFileUrl(pathToFileURL(mdPath).toString())).toBe(mdPath);
+    expect(parseSafeExternalFileUrl(pathToFileURL(htmlPath).toString())).toBe(htmlPath);
+    expect(parseSafeExternalFileUrl(pathToFileURL(shPath).toString())).toBeNull();
+    expect(parseSafeExternalFileUrl(pathToFileURL(join(dir, "missing.md")).toString())).toBeNull();
+    expect(parseSafeExternalFileUrl("https://example.com/plan.md")).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

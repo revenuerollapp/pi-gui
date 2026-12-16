@@ -429,8 +429,9 @@ export default function App() {
         .openFile({
           workspaceId: workspace.id,
           path: target.path,
-          line: target.line,
-          endLine: target.endLine,
+          ...(target.line !== undefined
+            ? { line: target.line, endLine: target.endLine ?? target.line }
+            : {}),
         })
         .catch(() => {
           // Missing, unreadable, or outside the workspace: leave the panel unchanged.

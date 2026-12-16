@@ -617,6 +617,8 @@ contextBridge.exposeInMainWorld("piApp", {
       workspaceId,
       filePath,
     }) as Promise<{ readonly url: string }>,
+  openExternalFile: (url: string) =>
+    ipcRenderer.invoke(desktopIpc.openExternalFile, url) as Promise<boolean>,
   exportWorkspaceFileToPdf: (workspaceId: string, filePath: string) =>
     ipcRenderer.invoke(desktopIpc.exportWorkspaceFileToPdf, {
       workspaceId,

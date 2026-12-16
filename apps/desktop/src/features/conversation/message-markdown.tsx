@@ -1,5 +1,5 @@
 import { isValidElement, memo, useMemo, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MermaidBlock } from "./mermaid-block";
 import {
@@ -9,6 +9,14 @@ import {
 } from "./workspace-file-line";
 
 const REMARK_PLUGINS = [remarkGfm];
+
+function allowSafeMarkdownUrl(url: string): string {
+  const trimmed = url.trim();
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return defaultUrlTransform(url);
+}
 
 function extractMermaidCode(children: ReactNode): string | null {
   if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
@@ -54,6 +62,23 @@ function markdownComponents(
           >
             {children}
           </button>
+        );
+      }
+      if (href && /^file:\/\//i.test(href)) {
+        return (
+          <a
+            href={href}
+            rel="noreferrer"
+            target="_blank"
+            onClick={(event) => {
+              event.preventDefault();
+              if (window.piApp) {
+                window.piApp.openExternalFile(href).catch(() => undefined);
+              }
+            }}
+          >
+            {children}
+          </a>
         );
       }
       return (
@@ -103,7 +128,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   );
   return (
     <div className="message__content" data-annotation-root={annotationRoot ? "" : undefined}>
-      <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
+      <ReactMarkdown
+        components={components}
+        remarkPlugins={remarkPlugins}
+        urlTransform={allowSafeMarkdownUrl}
+      >
         {text}
       </ReactMarkdown>
     </div>
