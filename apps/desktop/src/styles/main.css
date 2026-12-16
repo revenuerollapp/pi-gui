@@ -317,6 +317,30 @@
   font-weight: 650;
 }
 
+.file-editor__artifact-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-overlay);
+}
+
+.file-editor__artifact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-editor__artifact-status {
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--success-ink);
+}
+
 .file-editor__body {
   min-height: 0;
   flex: 1 1 auto;

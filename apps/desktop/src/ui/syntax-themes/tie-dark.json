@@ -1,0 +1,105 @@
+{
+  "name": "tie-dark",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#141414",
+    "editor.foreground": "#fcfcfc",
+    "editor.selectionBackground": "#1e00d7",
+    "terminal.ansiBlack": "#141414",
+    "terminal.ansiBrightBlack": "#5a5a5e",
+    "terminal.ansiRed": "#ee4444",
+    "terminal.ansiBrightRed": "#f77272",
+    "terminal.ansiGreen": "#1d9c4d",
+    "terminal.ansiBrightGreen": "#32d26e",
+    "terminal.ansiYellow": "#e4ae0e",
+    "terminal.ansiBrightYellow": "#f4c61b",
+    "terminal.ansiBlue": "#505aff",
+    "terminal.ansiBrightBlue": "#9baaff",
+    "terminal.ansiMagenta": "#b8c2ff",
+    "terminal.ansiBrightMagenta": "#d2dcff",
+    "terminal.ansiCyan": "#51d783",
+    "terminal.ansiBrightCyan": "#8beaae",
+    "terminal.ansiWhite": "#ede9de",
+    "terminal.ansiBrightWhite": "#fcfcfc"
+  },
+  "tokenColors": [
+    {
+      "name": "Comment",
+      "scope": ["comment", "punctuation.definition.comment"],
+      "settings": {
+        "foreground": "#a3a19c",
+        "fontStyle": "italic"
+      }
+    },
+    {
+      "name": "Keyword, storage",
+      "scope": [
+        "keyword",
+        "storage",
+        "storage.type",
+        "keyword.control",
+        "keyword.operator.new",
+        "keyword.operator.expression"
+      ],
+      "settings": {
+        "foreground": "#9baaff"
+      }
+    },
+    {
+      "name": "Operator, punctuation",
+      "scope": ["keyword.operator", "punctuation.separator", "punctuation.accessor"],
+      "settings": {
+        "foreground": "#b8c2ff"
+      }
+    },
+    {
+      "name": "String",
+      "scope": ["string", "string.quoted", "string.template", "punctuation.definition.string"],
+      "settings": {
+        "foreground": "#51d783"
+      }
+    },
+    {
+      "name": "Number, boolean, constant",
+      "scope": ["constant.numeric", "constant.language", "constant.character"],
+      "settings": {
+        "foreground": "#f8db4b"
+      }
+    },
+    {
+      "name": "Function",
+      "scope": ["entity.name.function", "support.function", "meta.function-call"],
+      "settings": {
+        "foreground": "#d2dcff"
+      }
+    },
+    {
+      "name": "Type, class",
+      "scope": ["entity.name.type", "entity.name.class", "support.type", "support.class"],
+      "settings": {
+        "foreground": "#8beaae"
+      }
+    },
+    {
+      "name": "Variable, parameter",
+      "scope": ["variable", "variable.parameter", "variable.other.property"],
+      "settings": {
+        "foreground": "#fcfcfc"
+      }
+    },
+    {
+      "name": "Tag, attribute",
+      "scope": ["entity.name.tag", "entity.other.attribute-name"],
+      "settings": {
+        "foreground": "#9baaff"
+      }
+    },
+    {
+      "name": "Invalid",
+      "scope": ["invalid", "invalid.illegal"],
+      "settings": {
+        "foreground": "#f77272"
+      }
+    }
+  ]
+}

@@ -128,6 +128,7 @@ import {
   createPlanLimitsExtension,
   parseAgyUsageJsonToPlanLimits,
   readSessionUsage,
+  resolveGoogleAiUltraEstimatedRenewalIso,
 } from "./session-usage.js";
 import {
   createDesktopExtensionBridge,
@@ -408,6 +409,7 @@ export class SessionSupervisor {
               onClearPlanLimits: (provider) => {
                 this.planLimitsByProvider.delete(provider);
               },
+              getGoogleAiUltraRenewalResetsAt: () => resolveGoogleAiUltraEstimatedRenewalIso(),
             }),
           },
           {
@@ -3018,6 +3020,16 @@ export class SessionSupervisor {
           limits = agyLimits;
         }
         this.scheduleAntigravityUsageRefresh(record);
+      } else if (provider === "google-ai-ultra" && limits) {
+        const fallbackResetsAt = resolveGoogleAiUltraEstimatedRenewalIso();
+        if (fallbackResetsAt && limits.limits.some((limit) => !limit.resetsAt)) {
+          limits = {
+            ...limits,
+            limits: limits.limits.map((limit) =>
+              limit.resetsAt ? limit : { ...limit, resetsAt: fallbackResetsAt },
+            ),
+          };
+        }
       }
       record.usage = readSessionUsage(session, limits);
     } catch (error) {

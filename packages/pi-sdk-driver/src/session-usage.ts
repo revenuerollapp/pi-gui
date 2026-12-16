@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type {
   SessionPlanLimit,
@@ -137,6 +140,96 @@ function latestCacheTouchMs(
   return latest;
 }
 
+export interface HudGoogleAiUltraConfig {
+  readonly renewalDay?: number;
+  readonly status?: "active" | "exhausted";
+}
+
+function daysInUtcMonth(year: number, monthIndex: number): number {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+}
+
+/**
+ * Computes the next monthly UTC renewal timestamp (00:00:00.000Z) for a billing
+ * day-of-month (1..31), clamping to the last day of shorter/leap months.
+ */
+export function computeNextMonthlyRenewalIso(
+  renewalDay: number,
+  nowMs = Date.now(),
+): string | undefined {
+  if (!Number.isInteger(renewalDay) || renewalDay < 1 || renewalDay > 31) {
+    return undefined;
+  }
+  const now = new Date(nowMs);
+  if (!Number.isFinite(now.getTime())) {
+    return undefined;
+  }
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const currentMonthDay = Math.min(renewalDay, daysInUtcMonth(year, month));
+  const currentMonthMs = Date.UTC(year, month, currentMonthDay, 0, 0, 0, 0);
+  if (currentMonthMs > nowMs) {
+    return new Date(currentMonthMs).toISOString();
+  }
+  const nextMonthStart = new Date(Date.UTC(year, month + 1, 1));
+  const nextYear = nextMonthStart.getUTCFullYear();
+  const nextMonth = nextMonthStart.getUTCMonth();
+  const nextMonthDay = Math.min(renewalDay, daysInUtcMonth(nextYear, nextMonth));
+  return new Date(Date.UTC(nextYear, nextMonth, nextMonthDay, 0, 0, 0, 0)).toISOString();
+}
+
+export function resolveHudConfigPath(overridePath?: string): string {
+  const configured = overridePath?.trim() || process.env.PI_HUD_CONFIG_PATH?.trim();
+  return configured || join(homedir(), ".pi", "agent", "hud-config.json");
+}
+
+/**
+ * Reads optional `googleAiUltra` settings (`renewalDay`, `status`) from
+ * `~/.pi/agent/hud-config.json` (or `PI_HUD_CONFIG_PATH`).
+ */
+export function readGoogleAiUltraHudConfig(
+  configPath?: string,
+): HudGoogleAiUltraConfig | undefined {
+  const targetPath = resolveHudConfigPath(configPath);
+  let raw: string;
+  try {
+    raw = readFileSync(targetPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const ultra = (parsed as Record<string, unknown>).googleAiUltra;
+  if (!ultra || typeof ultra !== "object") return undefined;
+  const record = ultra as Record<string, unknown>;
+  const rawDay = record.renewalDay;
+  const renewalDay =
+    typeof rawDay === "number" && Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31
+      ? rawDay
+      : undefined;
+  const rawStatus = record.status;
+  const status = rawStatus === "active" || rawStatus === "exhausted" ? rawStatus : undefined;
+  if (renewalDay === undefined && status === undefined) return undefined;
+  return {
+    ...(renewalDay !== undefined ? { renewalDay } : {}),
+    ...(status !== undefined ? { status } : {}),
+  };
+}
+
+export function resolveGoogleAiUltraEstimatedRenewalIso(
+  configPath?: string,
+  nowMs = Date.now(),
+): string | undefined {
+  const config = readGoogleAiUltraHudConfig(configPath);
+  if (config?.renewalDay === undefined) return undefined;
+  return computeNextMonthlyRenewalIso(config.renewalDay, nowMs);
+}
+
 /**
  * Captures plan-limit headers from provider responses. pi fires
  * `after_provider_response` only on HTTP transports; Codex over WebSocket
@@ -146,15 +239,24 @@ function latestCacheTouchMs(
 export function createPlanLimitsExtension(options: {
   readonly onPlanLimits: (limits: SessionPlanLimits) => void;
   readonly onClearPlanLimits?: (provider: string) => void;
+  readonly getGoogleAiUltraRenewalResetsAt?: () => string | undefined;
 }): ExtensionFactory {
   return (pi) => {
     pi.on("after_provider_response", (event, context) => {
       const provider = context.model?.provider;
       if (!provider) return;
       if (event.status === 429 && provider === "google-ai-ultra") {
+        const fallbackResetsAt = options.getGoogleAiUltraRenewalResetsAt
+          ? options.getGoogleAiUltraRenewalResetsAt()
+          : resolveGoogleAiUltraEstimatedRenewalIso();
         options.onPlanLimits({
           provider,
-          limits: parseGoogleAiUltraRateLimitStatus(event.status, event.headers),
+          limits: parseGoogleAiUltraRateLimitStatus(
+            event.status,
+            event.headers,
+            Date.now(),
+            fallbackResetsAt,
+          ),
           reportedAt: new Date().toISOString(),
         });
         return;
@@ -176,6 +278,7 @@ export function parseGoogleAiUltraRateLimitStatus(
   status: number,
   rawHeaders: Readonly<Record<string, string>> = {},
   nowMs = Date.now(),
+  fallbackResetsAt?: string,
 ): SessionPlanLimit[] {
   if (status !== 429) return [];
   let resetsAt: string | undefined;
@@ -189,11 +292,12 @@ export function parseGoogleAiUltraRateLimitStatus(
       if (Number.isFinite(parsed)) resetsAt = new Date(parsed).toISOString();
     }
   }
+  const effectiveResetsAt = resetsAt ?? (fallbackResetsAt?.trim() || undefined);
   return [
     {
       windowMinutes: MONTHLY_WINDOW_MINUTES,
       usedPercent: 100,
-      ...(resetsAt ? { resetsAt } : {}),
+      ...(effectiveResetsAt ? { resetsAt: effectiveResetsAt } : {}),
     },
   ];
 }

@@ -14,6 +14,8 @@ export type ResolvedTheme = "light" | "dark";
 export interface ThemeSeed {
   /** Main content background (the theme's editor background). */
   readonly surface: string;
+  /** Optional explicit sidebar surface (defaults to a subtle tint/shade of `surface`). */
+  readonly sidebar?: string;
   /** Strongest foreground (the theme's editor foreground). */
   readonly ink: string;
   /** Links, focus, selection rails. Never used for large fills. */
@@ -27,6 +29,8 @@ export interface ThemeSeed {
 export const syntaxThemeIds = [
   "github-light-default",
   "github-dark-default",
+  "tie-light",
+  "tie-dark",
   "catppuccin-latte",
   "catppuccin-mocha",
   "tokyo-night-light",
@@ -67,6 +71,20 @@ export const themePresets: readonly ThemePreset[] = [
       dark: {
         seed: seed("#1d1d1c", "#eeeeea", "#9aaed8", "#40c977", "#e05467", "#d97706"),
         syntaxTheme: "github-dark-default",
+      },
+    },
+  },
+  {
+    id: "tie",
+    name: "Tie v3.5",
+    variants: {
+      light: {
+        seed: seed("#fcfcfc", "#141414", "#1e00d7", "#1d9c4d", "#ee4444", "#c58609", "#ede9de"),
+        syntaxTheme: "tie-light",
+      },
+      dark: {
+        seed: seed("#141414", "#fcfcfc", "#505aff", "#32d26e", "#f77272", "#f4c61b", "#28282a"),
+        syntaxTheme: "tie-dark",
       },
     },
   },
@@ -198,7 +216,7 @@ export function deriveThemeTokens(seedValue: ThemeSeed, variant: ResolvedTheme):
     fadeWithContrast(ink, s, pick(lightAmount, darkAmount), minContrast, sidebar);
   const tint = (lightAmount: number, darkAmount: number): string =>
     mix(s, ink, pick(lightAmount, darkAmount));
-  const sidebar = light ? tint(0.04, 0) : mix(s, "#000000", 0.17);
+  const sidebar = seedValue.sidebar ?? (light ? tint(0.04, 0) : mix(s, "#000000", 0.17));
 
   const window = light ? tint(0.07, 0) : mix(s, "#000000", 0.28);
   const main = s;
@@ -300,8 +318,17 @@ function seed(
   added: string,
   removed: string,
   warning: string,
+  sidebar?: string,
 ): ThemeSeed {
-  return { surface, ink, accent, added, removed, warning };
+  return {
+    surface,
+    ...(sidebar ? { sidebar } : {}),
+    ink,
+    accent,
+    added,
+    removed,
+    warning,
+  };
 }
 
 type Rgb = readonly [number, number, number];

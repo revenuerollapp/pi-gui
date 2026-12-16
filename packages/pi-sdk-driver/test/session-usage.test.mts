@@ -9,9 +9,12 @@ import type { SessionDriverEvent } from "@pi-gui/session-driver";
 import { PiSdkDriver } from "../dist/pi-sdk-driver.js";
 import { createAgentSessionRuntimeWithNpmFallback } from "../dist/npm-package-fallback.js";
 import {
+  computeNextMonthlyRenewalIso,
   parseAgyUsageJsonToPlanLimits,
   parseGoogleAiUltraRateLimitStatus,
   parsePlanLimitHeaders,
+  readGoogleAiUltraHudConfig,
+  resolveGoogleAiUltraEstimatedRenewalIso,
 } from "../dist/session-usage.js";
 
 type StreamFunction = AgentSessionRuntime["session"]["agent"]["streamFunction"];
@@ -260,6 +263,7 @@ await test("Google AI Ultra 429 status maps to exhausted monthly plan limit", ()
     429,
     { "Retry-After": "1800" },
     Date.parse("2026-12-15T05:00:00.000Z"),
+    "2027-01-10T00:00:00.000Z",
   );
   assert.deepEqual(limits, [
     {
@@ -268,5 +272,79 @@ await test("Google AI Ultra 429 status maps to exhausted monthly plan limit", ()
       resetsAt: "2026-12-15T05:30:00.000Z",
     },
   ]);
+
+  // When Google omits Retry-After, fall back to the configured renewal date.
+  const fallbackLimits = parseGoogleAiUltraRateLimitStatus(
+    429,
+    {},
+    Date.parse("2026-12-15T05:00:00.000Z"),
+    "2027-01-10T00:00:00.000Z",
+  );
+  assert.deepEqual(fallbackLimits, [
+    {
+      windowMinutes: 30 * 24 * 60,
+      usedPercent: 100,
+      resetsAt: "2027-01-10T00:00:00.000Z",
+    },
+  ]);
   assert.deepEqual(parseGoogleAiUltraRateLimitStatus(200, {}), []);
+});
+
+await test("computeNextMonthlyRenewalIso handles short months, leap years, and rollover", () => {
+  // Upcoming day in current month.
+  assert.equal(
+    computeNextMonthlyRenewalIso(20, Date.parse("2026-03-10T12:00:00.000Z")),
+    "2026-03-20T00:00:00.000Z",
+  );
+  // Same day already passed midnight -> rolls to next month.
+  assert.equal(
+    computeNextMonthlyRenewalIso(10, Date.parse("2026-03-10T12:00:00.000Z")),
+    "2026-04-10T00:00:00.000Z",
+  );
+  // Short month clamping: renewalDay 31 in Jan 31 -> Feb 28 (non-leap 2026).
+  assert.equal(
+    computeNextMonthlyRenewalIso(31, Date.parse("2026-01-31T01:00:00.000Z")),
+    "2026-02-28T00:00:00.000Z",
+  );
+  // Leap year clamping: renewalDay 31 in Jan 31, 2028 -> Feb 29, 2028.
+  assert.equal(
+    computeNextMonthlyRenewalIso(31, Date.parse("2028-01-31T01:00:00.000Z")),
+    "2028-02-29T00:00:00.000Z",
+  );
+  // 30-day month clamping: renewalDay 31 in Apr -> Apr 30.
+  assert.equal(
+    computeNextMonthlyRenewalIso(31, Date.parse("2026-04-05T00:00:00.000Z")),
+    "2026-04-30T00:00:00.000Z",
+  );
+  // Year rollover: Dec -> Jan.
+  assert.equal(
+    computeNextMonthlyRenewalIso(5, Date.parse("2026-12-15T00:00:00.000Z")),
+    "2027-01-05T00:00:00.000Z",
+  );
+  // Invalid values return undefined.
+  assert.equal(computeNextMonthlyRenewalIso(0), undefined);
+  assert.equal(computeNextMonthlyRenewalIso(32), undefined);
+  assert.equal(computeNextMonthlyRenewalIso(15.5), undefined);
+});
+
+await test("readGoogleAiUltraHudConfig reads PI_HUD_CONFIG_PATH and resolves estimated renewal", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-hud-config-"));
+  const hudPath = join(dir, "hud-config.json");
+  await writeFile(
+    hudPath,
+    JSON.stringify({ googleAiUltra: { renewalDay: 28, status: "active" } }),
+    "utf8",
+  );
+  const previous = process.env.PI_HUD_CONFIG_PATH;
+  process.env.PI_HUD_CONFIG_PATH = hudPath;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_HUD_CONFIG_PATH;
+    else process.env.PI_HUD_CONFIG_PATH = previous;
+  });
+
+  assert.deepEqual(readGoogleAiUltraHudConfig(), { renewalDay: 28, status: "active" });
+  assert.equal(
+    resolveGoogleAiUltraEstimatedRenewalIso(undefined, Date.parse("2026-12-15T12:00:00.000Z")),
+    "2026-12-28T00:00:00.000Z",
+  );
 });

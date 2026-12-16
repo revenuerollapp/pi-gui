@@ -65,6 +65,7 @@ import type {
   CreateWorktreeInput,
   DesktopAppState,
   ForkThreadInput,
+  MultiPoolQuotaSnapshot,
   NotificationPreferences,
   RemoveWorktreeInput,
   SendChildThreadFollowUpInput,
@@ -611,6 +612,20 @@ contextBridge.exposeInMainWorld("piApp", {
     ) as Promise<WorkspaceFilePreview>,
   revealWorkspaceFile: (workspaceId: string, filePath: string) =>
     ipcRenderer.invoke(desktopIpc.revealWorkspaceFile, workspaceId, filePath) as Promise<void>,
+  openWorkspaceFileInBrowser: (workspaceId: string, filePath: string) =>
+    ipcRenderer.invoke(desktopIpc.openWorkspaceFileInBrowser, {
+      workspaceId,
+      filePath,
+    }) as Promise<{ readonly url: string }>,
+  exportWorkspaceFileToPdf: (workspaceId: string, filePath: string) =>
+    ipcRenderer.invoke(desktopIpc.exportWorkspaceFileToPdf, {
+      workspaceId,
+      filePath,
+    }) as Promise<{ readonly outputPath: string; readonly relativePath: string }>,
+  openSessionInPiWeb: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.openSessionInPiWeb, target) as Promise<{ readonly url: string }>,
+  refreshMultiPoolQuota: () =>
+    ipcRenderer.invoke(desktopIpc.refreshMultiPoolQuota) as Promise<MultiPoolQuotaSnapshot>,
   getChangedFiles: (workspaceId: string) =>
     ipcRenderer.invoke(desktopIpc.getChangedFiles, workspaceId) as Promise<ChangedFilesResult>,
   getFileDiff: (workspaceId: string, filePath: string) =>

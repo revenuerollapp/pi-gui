@@ -33,3 +33,11 @@ export type {
   McpServerSummary,
   NewMcpServer,
 } from "./mcp-config.js";
+export {
+  computeNextMonthlyRenewalIso,
+  parseAgyUsageJsonToPlanLimits,
+  readGoogleAiUltraHudConfig,
+  resolveGoogleAiUltraEstimatedRenewalIso,
+  resolveHudConfigPath,
+} from "./session-usage.js";
+export type { HudGoogleAiUltraConfig } from "./session-usage.js";

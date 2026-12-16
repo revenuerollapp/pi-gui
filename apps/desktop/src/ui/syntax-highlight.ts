@@ -22,6 +22,8 @@ import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 import type { SyntaxThemeId } from "../../contracts/theme";
 import draculaLight from "./syntax-themes/dracula-light.json";
 import nordLight from "./syntax-themes/nord-light.json";
+import tieDark from "./syntax-themes/tie-dark.json";
+import tieLight from "./syntax-themes/tie-light.json";
 import tokyoNightLight from "./syntax-themes/tokyo-night-light.json";
 
 /*
@@ -33,6 +35,8 @@ import tokyoNightLight from "./syntax-themes/tokyo-night-light.json";
 export const syntaxThemes: Readonly<Record<SyntaxThemeId, ThemeRegistration>> = {
   "github-light-default": githubLightDefault,
   "github-dark-default": githubDarkDefault,
+  "tie-light": tieLight as ThemeRegistration,
+  "tie-dark": tieDark as ThemeRegistration,
   "catppuccin-latte": catppuccinLatte,
   "catppuccin-mocha": catppuccinMocha,
   "tokyo-night-light": tokyoNightLight as ThemeRegistration,

@@ -6,6 +6,7 @@
       "@pi-gui/pi-sdk-driver/custom-provider-types": [
         "../../packages/pi-sdk-driver/src/custom-provider-types.ts"
       ],
+      "@pi-gui/pi-sdk-driver/session-usage": ["../../packages/pi-sdk-driver/src/session-usage.ts"],
       "@pi-gui/pi-sdk-driver/dev-reload-probe": [
         "../../packages/pi-sdk-driver/src/dev-reload-probe.ts"
       ],

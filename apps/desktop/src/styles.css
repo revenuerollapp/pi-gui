@@ -5,6 +5,7 @@
 @import "./styles/window-chrome.css";
 @import "./styles/model-selector-panel.css";
 @import "./styles/context-meter.css";
+@import "./styles/quota-strip.css";
 @import "./styles/new-thread.css";
 @import "./styles/main.css";
 @import "./styles/workbench.css";

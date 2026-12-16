@@ -52,6 +52,7 @@ import {
   type DesktopAppState,
   type DesktopAppViewState,
   type ForkThreadInput,
+  type MultiPoolQuotaSnapshot,
   type NotificationPreferences,
   type OrchestrationChildThread,
   type QueuedComposerMessage,
@@ -98,6 +99,7 @@ import {
   ExternalSubsessionLinkScanner,
   mergeChildThreadLinks,
 } from "../orchestration/subsession-links";
+import { MultiPoolQuotaService } from "../platform/multi-pool-quota";
 import {
   type PendingRuntimeCommandExecution,
   getLearnedCommandCompatibility,
@@ -259,6 +261,7 @@ export class DesktopAppStore {
   private readonly sessionSchemaInfoInFlight = new Set<string>();
   private readonly externalSubsessionScanner = new ExternalSubsessionLinkScanner();
   private externalSubsessionLinks: readonly ChildThreadLink[] = [];
+  private readonly multiPoolQuotaService: MultiPoolQuotaService;
   private readonly driver: PiSdkDriver;
   private readonly catalogStore: JsonCatalogStore;
   private readonly worktreeManager: GitWorktreeManager;
@@ -308,6 +311,16 @@ export class DesktopAppStore {
   constructor(options: DesktopAppStoreOptions) {
     const catalogFilePath = join(options.userDataDir, "catalogs.json");
     this.catalogStore = new JsonCatalogStore({ catalogFilePath });
+    this.multiPoolQuotaService = new MultiPoolQuotaService({
+      getSessionUsages: () => [...this.sessionState.sessionUsageBySession.values()],
+      onSnapshotUpdated: (snapshot) => {
+        this.state = {
+          ...this.state,
+          multiPoolQuota: snapshot,
+        };
+        this.emit();
+      },
+    });
     const driverOptions: PiSdkDriverConfig = {
       catalogStorage: this.catalogStore,
       ...(options.driverOptions ?? {}),
@@ -606,6 +619,11 @@ export class DesktopAppStore {
   async getState(): Promise<DesktopAppState> {
     await this.initialize();
     return structuredClone(this.state);
+  }
+
+  async refreshMultiPoolQuota(force = true): Promise<MultiPoolQuotaSnapshot> {
+    await this.initialize();
+    return this.multiPoolQuotaService.refresh(force);
   }
 
   async getTaskWorkbenchTemplate(target: SessionRef): Promise<TaskWorkbenchTemplate | null> {
@@ -2243,6 +2261,9 @@ export class DesktopAppStore {
       this.scheduleOrchestrationSupervision();
       this.scheduleScheduledTasks();
       this.publishStartupDiagnostics(startupDiagnostics);
+      void this.multiPoolQuotaService.refresh(false).catch(() => {
+        // Best-effort non-blocking quota refresh; strip already has sync snapshot.
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[app-store] startup recovery failed", error);
@@ -2579,6 +2600,7 @@ export class DesktopAppStore {
         runtimeByWorkspace,
         sessionCommandsBySession: mapToRecord(this.sessionState.sessionCommandsBySession),
         sessionUsageBySession: mapToRecord(this.sessionState.sessionUsageBySession),
+        multiPoolQuota: this.multiPoolQuotaService.buildSyncSnapshot(),
         sessionExtensionUiBySession: this.serializeSessionExtensionUiState(),
         extensionCommandCompatibilityByWorkspace: serializeCompatibilityByWorkspace(
           this.extensionCommandCompatibilityByWorkspace,
@@ -3914,6 +3936,7 @@ export class DesktopAppStore {
         key,
         this.sessionState.sessionUsageBySession.get(key),
       ),
+      multiPoolQuota: this.multiPoolQuotaService.buildSyncSnapshot(),
       sessionExtensionUiBySession: updateRecordValue(
         state.sessionExtensionUiBySession,
         key,

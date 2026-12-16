@@ -199,6 +199,8 @@ export const en = {
     "Let desktop colors show through supported surfaces.",
   "settings.appearance.transparency.label": "Window transparency",
   "settings.appearance.preset.default": "The pi-gui palette.",
+  "settings.appearance.preset.tie":
+    "Tie v3.5 Instrument Sans with Brand Indigo and bone light / warm dark surfaces.",
   "settings.appearance.preset.catppuccin": "Soft pastel Latte and Mocha variants.",
   "settings.appearance.preset.tokyo-night": "A cool editor palette with a bright Day variant.",
   "settings.appearance.preset.nord": "Low-contrast arctic neutrals and blue accents.",

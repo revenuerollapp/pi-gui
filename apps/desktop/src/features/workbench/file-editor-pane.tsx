@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WorkspaceRecord, WorktreeRecord } from "../../../contracts/desktop-state";
 import type { PiDesktopApi, WorkspaceFilePreview } from "../../../contracts/ipc";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MermaidBlock } from "../conversation/mermaid-block";
 import { CloseIcon, CopyIcon, WorktreeIcon } from "../../ui/icons";
 import { HighlightedLine } from "../../ui/highlighted-line";
 import { MAX_HIGHLIGHTED_LINES, extensionToLanguage } from "../../ui/syntax-highlight";
@@ -25,7 +26,28 @@ interface FileEditorPaneProps {
   readonly onClose: (path: string) => void;
 }
 
+function extractMermaidCodeFromPre(children: ReactNode): string | null {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    return null;
+  }
+  const className = children.props.className ?? "";
+  if (!/\blanguage-mermaid\b/i.test(className)) {
+    return null;
+  }
+  const raw = children.props.children;
+  if (typeof raw === "string") return raw.replace(/\n$/, "");
+  if (Array.isArray(raw)) return raw.map(String).join("").replace(/\n$/, "");
+  return raw === undefined || raw === null ? "" : String(raw).replace(/\n$/, "");
+}
+
 const FILE_MARKDOWN_COMPONENTS = {
+  pre: ({ children }: { children?: ReactNode }) => {
+    const mermaidCode = extractMermaidCodeFromPre(children);
+    if (mermaidCode !== null) {
+      return <MermaidBlock code={mermaidCode} />;
+    }
+    return <pre>{children}</pre>;
+  },
   code: ({ className, children }: { className?: string; children?: ReactNode }) => {
     const code = String(children).replace(/\n$/, "");
     return <code className={className}>{code}</code>;
@@ -60,6 +82,8 @@ export function FileEditorPane({
   const [preview, setPreview] = useState<WorkspaceFilePreview | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [viewerLoading, setViewerLoading] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState(() => tabs.line !== null);
   const [sourceKey, setSourceKey] = useState(() => `${tabs.active ?? ""}:${tabs.lineNonce}`);
   const nextSourceKey = `${activePath ?? ""}:${tabs.lineNonce}`;
@@ -80,11 +104,13 @@ export function FileEditorPane({
     if (!activePath) {
       setPreview(null);
       setViewerError(null);
+      setExportNotice(null);
       setViewerLoading(false);
       return;
     }
     setViewerLoading(true);
     setViewerError(null);
+    setExportNotice(null);
     void api
       .readWorkspaceFile(workspace.id, activePath)
       .then((result) => {
@@ -210,7 +236,61 @@ export function FileEditorPane({
           ))}
         </nav>
       ) : null}
+      {activePath && htmlArtifact ? (
+        <div className="file-editor__artifact-bar">
+          <span>Live artifact preview</span>
+          <div className="file-editor__actions">
+            <button
+              className="file-workbench__mode"
+              data-testid="artifact-open-browser"
+              disabled={!preview || preview.binary || Boolean(viewerError)}
+              type="button"
+              onClick={() => {
+                void api
+                  .openWorkspaceFileInBrowser(workspace.id, activePath)
+                  .catch((error: unknown) => {
+                    setViewerError(error instanceof Error ? error.message : String(error));
+                  });
+              }}
+            >
+              Open in Browser
+            </button>
+            <button
+              className="file-workbench__mode"
+              data-testid="artifact-export-pdf"
+              disabled={!preview || preview.binary || Boolean(viewerError) || exportingPdf}
+              type="button"
+              onClick={() => {
+                setExportingPdf(true);
+                setExportNotice(null);
+                void api
+                  .exportWorkspaceFileToPdf(workspace.id, activePath)
+                  .then((result) => {
+                    setExportNotice(`Exported ${fileNameFromPath(result.relativePath)}`);
+                  })
+                  .catch((error: unknown) => {
+                    setViewerError(error instanceof Error ? error.message : String(error));
+                  })
+                  .finally(() => {
+                    setExportingPdf(false);
+                  });
+              }}
+            >
+              {exportingPdf ? "Exporting…" : "Export PDF"}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="file-editor__body">
+        {exportNotice ? (
+          <div
+            className="file-editor__truncated"
+            data-testid="artifact-export-status"
+            role="status"
+          >
+            {exportNotice}
+          </div>
+        ) : null}
         {renderEditorBody({
           activePath,
           htmlArtifact,

@@ -180,6 +180,7 @@ export const zhCN: Partial<Messages> = {
   "settings.appearance.transparency.description": "在支持的界面上透出桌面颜色。",
   "settings.appearance.transparency.label": "窗口透明",
   "settings.appearance.preset.default": "pi-gui 默认配色。",
+  "settings.appearance.preset.tie": "Tie v3.5 配色，搭配 Instrument Sans、品牌靛蓝与暖色界面。",
   "settings.appearance.preset.catppuccin": "柔和的 Latte 与 Mocha 变体。",
   "settings.appearance.preset.tokyo-night": "冷色调编辑器配色，含明亮的 Day 变体。",
   "settings.appearance.preset.nord": "低对比度的北极中性色与蓝色点缀。",

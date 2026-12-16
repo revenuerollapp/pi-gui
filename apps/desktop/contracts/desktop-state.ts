@@ -15,6 +15,14 @@ export type SessionStatus = "idle" | "running" | "failed";
 export type { SessionRole, TimelineToolCall, TranscriptMessage } from "./timeline-types";
 import type { TranscriptMessage } from "./timeline-types";
 import type { ScheduledTaskRecord } from "./scheduled-tasks";
+import type { MultiPoolQuotaSnapshot } from "./quota";
+export type {
+  MultiPoolQuotaSnapshot,
+  QuotaPoolId,
+  QuotaPoolSnapshot,
+  QuotaPoolStatus,
+  QuotaWindowSummary,
+} from "./quota";
 export type {
   CreateScheduledTaskInput,
   ScheduledTaskFilter,
@@ -32,6 +40,7 @@ export type NewThreadEnvironment = "local" | "worktree";
 export type ThemeMode = "system" | "light" | "dark";
 export const themePresetIds = [
   "default",
+  "tie",
   "catppuccin",
   "tokyo-night",
   "nord",
@@ -483,6 +492,8 @@ export interface DesktopAppState {
   readonly sessionCommandsBySession: Readonly<Record<string, readonly RuntimeCommandRecord[]>>;
   /** Context, cache and usage for open sessions; absent until pi reports it. */
   readonly sessionUsageBySession: Readonly<Record<string, SessionUsageSnapshot>>;
+  /** Cached multi-pool provider quota snapshot (Antigravity, Google AI Ultra, secondary pools). */
+  readonly multiPoolQuota?: MultiPoolQuotaSnapshot;
   readonly sessionExtensionUiBySession: Readonly<Record<string, SessionExtensionUiStateRecord>>;
   readonly extensionCommandCompatibilityByWorkspace: Readonly<
     Record<string, readonly ExtensionCommandCompatibilityRecord[]>

@@ -11,10 +11,12 @@ import type { ExtensionFlagValues, SessionUsageSnapshot } from "@pi-gui/session-
 import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type {
   ComposerAttachment,
+  MultiPoolQuotaSnapshot,
   QueuedComposerMessage,
   SessionExtensionNoticeRecord,
   SessionRecord,
 } from "../../../contracts/desktop-state";
+import type { PiDesktopApi } from "../../../contracts/ipc";
 import type { MentionOption } from "./hooks/use-mention-menu";
 import { ArrowUpIcon, PlusIcon, StopSquareIcon } from "../../ui/icons";
 import type {
@@ -32,6 +34,7 @@ import type {
   ModelOnboardingSettingsSection,
 } from "../settings/model-onboarding";
 import { ContextMeter } from "./context-meter";
+import { QuotaStrip } from "./quota-strip";
 import { ModelSelector } from "./model-selector";
 import { ExtensionNotices } from "../extensions/extension-notices";
 import { ExtensionFlagsBadge } from "../threads/extension-flags-selector";
@@ -43,6 +46,8 @@ interface ComposerPanelProps {
   readonly lastError?: string;
   readonly runtime?: RuntimeSnapshot;
   readonly usage?: SessionUsageSnapshot;
+  readonly multiPoolQuota?: MultiPoolQuotaSnapshot;
+  readonly api?: PiDesktopApi;
   /** Flag values this thread's pi session started with. */
   readonly extensionFlags?: ExtensionFlagValues;
   readonly activeSlashCommand?: ComposerSlashCommand;
@@ -103,6 +108,8 @@ export function ComposerPanel({
   lastError,
   runtime,
   usage,
+  multiPoolQuota,
+  api,
   extensionFlags,
   activeSlashCommand,
   activeSlashCommandMeta,
@@ -228,6 +235,18 @@ export function ComposerPanel({
                   />
                   <ExtensionFlagsBadge values={extensionFlags} />
                   <ContextMeter usage={usage} />
+                  <QuotaStrip
+                    quota={multiPoolQuota}
+                    onRefresh={
+                      api
+                        ? () => {
+                            void api.refreshMultiPoolQuota().catch((error: unknown) => {
+                              console.error("[renderer] refreshMultiPoolQuota failed", error);
+                            });
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
                 <div className="composer__actions">
                   <button

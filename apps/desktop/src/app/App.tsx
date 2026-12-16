@@ -1045,6 +1045,8 @@ export default function App() {
         >
           {snapshot.activeView === "threads" && selectedWorkspace && selectedSession ? (
             <ChatHeaderActions
+              api={api}
+              workspaceId={selectedWorkspace.id}
               actions={selectedThreadActions}
               runningLabel={runningLabel}
               session={selectedSession}
@@ -1213,11 +1215,9 @@ export default function App() {
                 composerDraft={composerDraft}
                 composerRef={composerRef}
                 runtime={selectedModelRuntime}
-                usage={
-                  selectedSessionKey
-                    ? snapshot?.sessionUsageBySession[selectedSessionKey]
-                    : undefined
-                }
+                usage={snapshot.sessionUsageBySession[selectedSessionKey]}
+                multiPoolQuota={snapshot.multiPoolQuota}
+                api={api}
                 extensionFlags={snapshot.extensionFlagsBySession[selectedSessionKey]}
                 provider={resolvedSessionProvider}
                 modelId={resolvedSessionModelId}

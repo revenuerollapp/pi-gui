@@ -63,6 +63,20 @@ test("the Default seed reproduces the hand-tuned Default palette", () => {
   expectClose(dark["--line"]!, "#343432");
 });
 
+test("the Tie v3.5 preset exposes official light/dark surfaces and Brand Indigo accent", () => {
+  const light = themeTokensFor("tie", "light");
+  expect(light["--main"]).toBe("#fcfcfc");
+  expect(light["--sidebar"]).toBe("#ede9de");
+  expect(light["--accent"]).toBe("#1e00d7");
+  expect(light["--text-strong"]).toBe("#141414");
+
+  const dark = themeTokensFor("tie", "dark");
+  expect(dark["--main"]).toBe("#141414");
+  expect(dark["--sidebar"]).toBe("#28282a");
+  expect(dark["--accent"]).toBe("#505aff");
+  expect(dark["--text-strong"]).toBe("#fcfcfc");
+});
+
 test("presets derive every token, so no preset can inherit another's greys", () => {
   const names = Object.keys(themeTokensFor("default", "light")).sort();
   for (const preset of themePresets) {

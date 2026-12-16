@@ -54,6 +54,8 @@ import { ThreadSearchIndex } from "./conversation/thread-search-index";
 
 const threadSearchIndex = new ThreadSearchIndex();
 import { resolveExistingWorkspacePath } from "./platform/files/workspace-paths";
+import { exportArtifactToPdf, openArtifactInBrowser } from "./platform/files/artifact-actions";
+import { buildPiWebSessionUrl, openExternalUrlOrLog } from "./platform/pi-web-link";
 import { MAIN_DEV_RELOAD_MARKER } from "./dev-reload-main-probe";
 import { NotificationManager } from "./platform/notification-manager";
 import { NotificationPermissionService } from "./platform/notification-permission";
@@ -1245,6 +1247,17 @@ app
         revealWorkspaceFile: async (workspacePath, filePath) => {
           const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);
           shell.showItemInFolder(resolved);
+        },
+        openWorkspaceFileInBrowser: (workspacePath, filePath) =>
+          openArtifactInBrowser(workspacePath, filePath, async (url) => {
+            await openExternalUrlOrLog(url, (targetUrl) => shell.openExternal(targetUrl));
+          }),
+        exportWorkspaceFileToPdf: (workspacePath, filePath) =>
+          exportArtifactToPdf(workspacePath, filePath),
+        openSessionInPiWeb: async (sessionId) => {
+          const url = buildPiWebSessionUrl(sessionId);
+          await openExternalUrlOrLog(url, (targetUrl) => shell.openExternal(targetUrl));
+          return { url };
         },
         getChangedFiles,
         getFileDiff,

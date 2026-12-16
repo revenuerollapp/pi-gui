@@ -37,6 +37,7 @@ import type {
   DesktopAppState,
   ForkThreadInput,
   ModelSettingsScopeMode,
+  MultiPoolQuotaSnapshot,
   NotificationPreferences,
   RemoveWorktreeInput,
   SendChildThreadFollowUpInput,
@@ -228,6 +229,10 @@ export const desktopIpc = {
   searchThreads: "pi-gui:search-threads",
   readWorkspaceFile: "pi-gui:read-workspace-file",
   revealWorkspaceFile: "pi-gui:reveal-workspace-file",
+  openWorkspaceFileInBrowser: "pi-gui:open-workspace-file-in-browser",
+  exportWorkspaceFileToPdf: "pi-gui:export-workspace-file-to-pdf",
+  openSessionInPiWeb: "pi-gui:open-session-in-pi-web",
+  refreshMultiPoolQuota: "pi-gui:refresh-multi-pool-quota",
   getChangedFiles: "pi-gui:get-changed-files",
   getFileDiff: "pi-gui:get-file-diff",
   stageFile: "pi-gui:stage-file",
@@ -941,6 +946,16 @@ export interface PiDesktopApi {
   ): Promise<readonly ThreadSearchMatch[]>;
   readWorkspaceFile(workspaceId: string, filePath: string): Promise<WorkspaceFilePreview>;
   revealWorkspaceFile(workspaceId: string, filePath: string): Promise<void>;
+  openWorkspaceFileInBrowser(
+    workspaceId: string,
+    filePath: string,
+  ): Promise<{ readonly url: string }>;
+  exportWorkspaceFileToPdf(
+    workspaceId: string,
+    filePath: string,
+  ): Promise<{ readonly outputPath: string; readonly relativePath: string }>;
+  openSessionInPiWeb(target: WorkspaceSessionTarget): Promise<{ readonly url: string }>;
+  refreshMultiPoolQuota(): Promise<MultiPoolQuotaSnapshot>;
   getChangedFiles(workspaceId: string): Promise<ChangedFilesResult>;
   getFileDiff(workspaceId: string, filePath: string): Promise<string>;
   stageFile(workspaceId: string, filePath: string, stagingSourcePath?: string): Promise<void>;

@@ -82,6 +82,7 @@ type StateOwner = Pick<
   | "setWorkspaceCollapsed"
   | "setThemeMode"
   | "setThemePresetId"
+  | "refreshMultiPoolQuota"
 >;
 
 type WorkspaceOwner = Pick<
@@ -220,6 +221,15 @@ export interface DesktopIpcCapabilities {
   ) => Promise<readonly ThreadSearchMatch[]>;
   readonly readWorkspaceFile: (workspacePath: string, filePath: string) => Promise<unknown>;
   readonly revealWorkspaceFile: (workspacePath: string, filePath: string) => Promise<void>;
+  readonly openWorkspaceFileInBrowser: (
+    workspacePath: string,
+    filePath: string,
+  ) => Promise<{ readonly url: string }>;
+  readonly exportWorkspaceFileToPdf: (
+    workspacePath: string,
+    filePath: string,
+  ) => Promise<{ readonly outputPath: string; readonly relativePath: string }>;
+  readonly openSessionInPiWeb: (sessionId: string) => Promise<{ readonly url: string }>;
   readonly getChangedFiles: (workspacePath: string) => Promise<ChangedFilesResult>;
   readonly getFileDiff: (workspacePath: string, filePath: string) => Promise<string>;
   readonly stageFile: (
@@ -268,6 +278,40 @@ export function registerDesktopIpc({
     desktopIpc.saveTaskWorkbenchTemplate,
     expectSaveTaskWorkbenchTemplateInput,
     (input, request) => workbench.save(trackWorkbenchSender(request.contents), input),
+  );
+  const decodeWorkspaceFileInput = (
+    raw: unknown,
+  ): { readonly workspaceId: string; readonly filePath: string } => {
+    if (!raw || typeof raw !== "object") {
+      throw new Error("Expected workspace file request object.");
+    }
+    const record = raw as Record<string, unknown>;
+    return {
+      workspaceId: expectNonEmptyString(record.workspaceId, "workspaceId"),
+      filePath: expectString(record.filePath, "filePath"),
+    };
+  };
+  handleMainFrame(desktopIpc.openWorkspaceFileInBrowser, decodeWorkspaceFileInput, (input) => {
+    const workspacePath = owners.workspace.getWorkspacePath(input.workspaceId);
+    if (!workspacePath) {
+      throw new Error(`Unknown workspace: ${input.workspaceId}`);
+    }
+    return capabilities.openWorkspaceFileInBrowser(workspacePath, input.filePath);
+  });
+  handleMainFrame(desktopIpc.exportWorkspaceFileToPdf, decodeWorkspaceFileInput, (input) => {
+    const workspacePath = owners.workspace.getWorkspacePath(input.workspaceId);
+    if (!workspacePath) {
+      throw new Error(`Unknown workspace: ${input.workspaceId}`);
+    }
+    return capabilities.exportWorkspaceFileToPdf(workspacePath, input.filePath);
+  });
+  handleMainFrame(desktopIpc.openSessionInPiWeb, expectSessionTarget, (target) =>
+    capabilities.openSessionInPiWeb(target.sessionId),
+  );
+  handleMainFrame(
+    desktopIpc.refreshMultiPoolQuota,
+    () => undefined,
+    () => owners.state.refreshMultiPoolQuota(true),
   );
   const run = (event: IpcMainInvokeEvent, action: () => Promise<DesktopAppState>) =>
     windows.runStateAction(senderWindow(windows, event), action);

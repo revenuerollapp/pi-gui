@@ -13,6 +13,12 @@
   --glass-saturation: saturate(180%);
 }
 
+:root[data-theme-preset="tie"] {
+  --font-ui:
+    "Instrument Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    sans-serif;
+}
+
 .enable-transparency {
   --window: transparent !important;
   --sidebar: transparent !important;

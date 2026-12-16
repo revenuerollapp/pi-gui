@@ -18,6 +18,7 @@ interface SettingsAppearanceSectionProps {
 /** Preset copy lives in the message catalogs, so the picker reads in the chosen language. */
 const PRESET_DESCRIPTION_KEYS: Readonly<Record<ThemePresetId, MessageKey>> = {
   default: "settings.appearance.preset.default",
+  tie: "settings.appearance.preset.tie",
   catppuccin: "settings.appearance.preset.catppuccin",
   "tokyo-night": "settings.appearance.preset.tokyo-night",
   nord: "settings.appearance.preset.nord",

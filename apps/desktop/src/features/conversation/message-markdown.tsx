@@ -1,6 +1,7 @@
-import { memo, useMemo } from "react";
+import { isValidElement, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MermaidBlock } from "./mermaid-block";
 import {
   remarkWorkspaceFileLines,
   workspaceFileLineFromAnchorProps,
@@ -9,10 +10,31 @@ import {
 
 const REMARK_PLUGINS = [remarkGfm];
 
+function extractMermaidCode(children: ReactNode): string | null {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    return null;
+  }
+  const className = children.props.className ?? "";
+  if (!/\blanguage-mermaid\b/i.test(className)) {
+    return null;
+  }
+  const raw = children.props.children;
+  if (typeof raw === "string") return raw.replace(/\n$/, "");
+  if (Array.isArray(raw)) return raw.map(String).join("").replace(/\n$/, "");
+  return raw === undefined || raw === null ? "" : String(raw).replace(/\n$/, "");
+}
+
 function markdownComponents(
   onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void,
 ): Components {
   return {
+    pre: ({ children }) => {
+      const mermaidCode = extractMermaidCode(children);
+      if (mermaidCode !== null) {
+        return <MermaidBlock code={mermaidCode} />;
+      }
+      return <pre>{children}</pre>;
+    },
     code: ({ className, children }) => {
       const code = String(children).replace(/\n$/, "");
       return <code className={className}>{code}</code>;
